@@ -52,11 +52,31 @@ import java.util.concurrent.Executor;
  * the Telecom framework, and no other type describes user-requested
  * radio-state monitoring — so the service declares specialUse with the
  * PROPERTY_SPECIAL_USE_FGS_SUBTYPE justification in the manifest.
+ *
+ * v1.8 — dismissed-notification self-heal (Chris's device report,
+ * Dec 28, 2026): since Android 13 the watcher notification is
+ * user-dismissible, and One UI's "Clear all" dismisses it. Dismissal
+ * never stops this service, but until v1.8 the notification never
+ * came back on its own — startForeground() ran only in
+ * onStartCommand, and evaluate()'s repaints used
+ * NotificationManager.notify(), which Android treats as an update to
+ * the dismissed record and keeps suppressed for the rest of the
+ * foreground run; even a genuine signal change did not revive it, so
+ * the only cure was toggling the watcher off and on (a service
+ * restart). Two fixes: (1) the notification carries a deleteIntent
+ * (see WatcherNotificationReceiver) that fires at the moment of
+ * dismissal and hands this service an ACTION_REASSERT start, which
+ * re-asserts the notification through startForeground() immediately;
+ * (2) evaluate() now re-asserts through startForeground() on every
+ * repaint instead of notify(), so any disappearance self-heals on
+ * the next state change at the latest.
  */
 public class SignalWatchService extends Service {
 
     public static final String ACTION_START = "com.dewitt.signalcheck.action.WATCH_START";
     public static final String ACTION_STOP = "com.dewitt.signalcheck.action.WATCH_STOP";
+    /** v1.8: re-assert the (user-dismissed) notification via startForeground. */
+    public static final String ACTION_REASSERT = "com.dewitt.signalcheck.action.WATCH_REASSERT";
 
     private static final String CHANNEL_ID = "signal_watch";
     private static final int NOTIFICATION_ID = 1001;
@@ -72,6 +92,13 @@ public class SignalWatchService extends Service {
 
     /** Displayed-state key of the last repaint; null forces a paint. */
     private String lastStateKey;
+
+    /**
+     * v1.8: text of the last painted notification, kept so the
+     * ACTION_REASSERT path can re-post it verbatim the instant a
+     * dismissal is reported, before the next evaluate() runs.
+     */
+    private String lastNotificationText;
 
     /**
      * v1.2: Wi-Fi changes repaint on the same every-change discipline as
@@ -139,6 +166,20 @@ public class SignalWatchService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (intent != null && ACTION_REASSERT.equals(intent.getAction())) {
+            // v1.8: the user dismissed the notification (deleteIntent
+            // in WatcherNotificationReceiver). The service never
+            // stopped; only its notification is gone, and notify()
+            // cannot revive a dismissed FGS record — startForeground
+            // can. Re-assert at once with the last painted text, then
+            // force a full repaint so the text is fresh.
+            startForegroundWith(buildNotification(
+                    lastNotificationText != null ? lastNotificationText : "Reading…"));
+            registerCallbackIfPossible();
+            lastStateKey = null; // force the repaint below
+            evaluate();
+            return START_STICKY;
+        }
         // Go foreground immediately (startForegroundService contract),
         // then paint the real state.
         startForegroundWith(buildNotification("Reading…"));
@@ -182,11 +223,17 @@ public class SignalWatchService extends Service {
             return; // displayed values unchanged — nothing to repaint
         }
         lastStateKey = key;
+        lastNotificationText = notificationText(snap);
         SignalWidgetProvider.requestUpdate(this);
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        if (nm != null) {
-            nm.notify(NOTIFICATION_ID, buildNotification(notificationText(snap)));
-        }
+        // v1.8: re-assert through startForeground, NOT
+        // NotificationManager.notify(). After the user dismisses the
+        // notification (Clear all), notify() with the same ID is an
+        // update to the dismissed record and Android keeps it hidden
+        // for the rest of this foreground run — repaints alone never
+        // revived it (Chris's report). startForeground() re-asserts
+        // the service's notification and brings it back, so every
+        // repaint now doubles as a self-heal.
+        startForegroundWith(buildNotification(lastNotificationText));
     }
 
     private static String notificationText(SignalReader.Snapshot snap) {
@@ -269,12 +316,23 @@ public class SignalWatchService extends Service {
         PendingIntent stopIntent = PendingIntent.getService(this, 2, stop,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
+        // v1.8: the deleteIntent is the dismissal alarm. The system
+        // fires it only when the USER dismisses the notification
+        // (swipe / Clear all) — never on programmatic removal, so the
+        // Stop action above cannot trigger a resurrection (and the
+        // receiver double-checks the enabled preference anyway).
+        Intent dismissed = new Intent(this, WatcherNotificationReceiver.class)
+                .setAction(WatcherNotificationReceiver.ACTION_DISMISSED);
+        PendingIntent dismissIntent = PendingIntent.getBroadcast(this, 3, dismissed,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
         return new Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_signal)
                 .setContentTitle("Cassidy Signal Check — live")
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setContentIntent(openIntent)
+                .setDeleteIntent(dismissIntent)
                 .addAction(new Notification.Action.Builder(
                         Icon.createWithResource(this, R.drawable.ic_stat_signal),
                         "Stop watcher", stopIntent).build())

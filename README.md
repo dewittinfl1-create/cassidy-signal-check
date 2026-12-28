@@ -91,8 +91,16 @@ script.
 
 ## Version
 
-**v1.7** — package `com.dewitt.signalcheck`, versionCode 8, minSdk 31,
-targetSdk 35. (v1.7 completes the real-connection fix: the big headline
+**v1.8** — package `com.dewitt.signalcheck`, versionCode 9, minSdk 31,
+targetSdk 35. (v1.8 fixes the watcher notification never coming back after
+a notification Clear all: since Android 13 the foreground-service
+notification is user-dismissible, and repaints through
+NotificationManager.notify() stayed suppressed on the dismissed record —
+only toggling the watcher off/on (a service restart) brought it back. The
+notification now carries a deleteIntent that hands the still-running
+service a re-assert the moment it is dismissed, and every repaint
+re-asserts through startForeground; turning the watcher off still removes
+it for good. No new permissions. v1.7 completes the real-connection fix: the big headline
 verdict, the home-screen widget, the watcher notification and the Data
 network row now all show the connection you actually have — **5G SA** /
 **5G NSA** / **5G** / **LTE** — from one shared determination, instead of

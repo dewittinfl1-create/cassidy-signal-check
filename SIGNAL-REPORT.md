@@ -1073,3 +1073,172 @@ honestly undecided, as before.
 
 - **Nothing is published** — the GitHub v1.7 release follows Chris's
   on-device verification, like every earlier version.
+
+---
+
+# Cassidy Signal Check v1.8 — Dismissed watcher notification brings itself back (Dec 28, 2026)
+
+**Chris's device report (on v1.7):** "Cassidy's signal check is
+running perfectly" — except the watcher notification. His words:
+"If I clear all of the notifications in one shot it should be able
+to come right back — it doesn't do that unless I turn it off and
+turn it back on." Correction minutes later, which governs: "when
+the signal changes it still doesn't come back up — the only time it
+can come back up is if I shut it off and shut it on." So during a
+single service run, once the notification is cleared it is NEVER
+re-posted — not by waiting, and not by a state-change repaint.
+
+## Root cause (confirmed in source + Chris's correction)
+
+Since Android 13, a foreground-service notification is
+user-dismissible, and One UI's "Clear all" dismisses it. Dismissal
+does not stop the service — the watcher kept running and the widget
+kept repainting throughout Chris's tests. The notification stayed
+gone because of how the v1.7 service posted it:
+
+1. **`startForeground()` ran exactly once per service run** — in
+   `onStartCommand()`. It is the only call that asserts the
+   service's foreground notification.
+2. **Every repaint in `evaluate()` used
+   `NotificationManager.notify(NOTIFICATION_ID, …)`.** After a user
+   dismissal, Android keeps that notification record in its
+   dismissed state for the rest of the foreground run; a `notify()`
+   with the same ID is processed as an *update to the dismissed
+   record* and stays suppressed in the shade. That is why even a
+   genuine signal change — a real repaint — did not revive it
+   (Chris's correction rules out the simpler "no repaint happened"
+   theory).
+3. **No `setDeleteIntent` existed** on the notification, and no
+   other dismissal handling: the app was never told the
+   notification had been dismissed, so nothing even attempted a
+   recovery. And when the displayed-state key was unchanged,
+   `evaluate()` early-returned and attempted nothing at all.
+4. **The toggle was the only cure** because turning the watcher off
+   and on restarts the service → `onStartCommand()` →
+   `startForeground()` — the one call that re-asserts a dismissed
+   FGS notification. Chris's "shut it off and shut it on" is that
+   restart, exactly.
+
+## Fix (SignalWatchService.java + new WatcherNotificationReceiver.java + manifest)
+
+1. **DeleteIntent — revival at the moment of dismissal.** The
+   watcher notification now carries
+   `setDeleteIntent(PendingIntent.getBroadcast(…,
+   WatcherNotificationReceiver, ACTION_DISMISSED, requestCode 3))`.
+   The system fires a notification's deleteIntent only on user
+   dismissal (swipe / Clear all), never on programmatic removal.
+   The new `WatcherNotificationReceiver` (manifest-declared,
+   `exported=false` — the only sender is our own PendingIntent)
+   checks `WatcherState.isEnabled()` and, if the watcher is on,
+   delivers an `ACTION_REASSERT` start to the still-running
+   service.
+2. **ACTION_REASSERT in `onStartCommand`** immediately calls
+   `startForegroundWith(buildNotification(lastNotificationText))`
+   — re-asserting the notification with the last painted text —
+   then forces a full repaint (`lastStateKey = null; evaluate()`)
+   so the text is fresh. A new `lastNotificationText` field,
+   updated on every repaint, feeds that instant re-post.
+3. **Repaints re-assert through `startForeground()`.**
+   `evaluate()` no longer calls `nm.notify(...)`; every repaint
+   goes through `startForegroundWith(buildNotification(...))`, so
+   any disappearance self-heals on the next genuine state change
+   even if a deleteIntent delivery were somehow missed.
+4. **No resurrection of a stopped watcher, by construction:** the
+   Stop action and the in-app toggle remove the notification via
+   `stopForeground(STOP_FOREGROUND_REMOVE)`, which does not fire a
+   deleteIntent — and both set `enabled=false` first, so the
+   receiver's guard would no-op regardless.
+5. **Untouched:** verdict logic, the Data network row, all evidence
+   lines, the widget, channel, notification text format, the Stop
+   action, watcher change-detection semantics. **No
+   NotificationListenerService** (would need special user-granted
+   access). **No new permissions** — a receiver declaration is not
+   a permission.
+
+## Proof — the clear-all sequence traced through the fixed code
+
+1. Watcher running; notification posted by `startForeground()` at
+   service start and re-asserted by `startForeground()` on every
+   repaint, each instance carrying the deleteIntent (requestCode 3).
+2. Chris taps **Clear all** → SystemUI dismisses notification
+   1001 → the system fires its deleteIntent → the broadcast reaches
+   `WatcherNotificationReceiver` (same-UID PendingIntent delivery to
+   an `exported=false` receiver).
+3. Receiver: action matches; `WatcherState.isEnabled()` is true
+   (the watcher was never turned off — dismissal is not stopping)
+   → `startForegroundService(ACTION_REASSERT)`.
+4. Service `onStartCommand(ACTION_REASSERT)`:
+   `startForegroundWith(buildNotification(lastNotificationText))`
+   → **the notification is back in the shade immediately**, with
+   the current verdict text; then `lastStateKey = null` +
+   `evaluate()` repaints widget + notification with a fresh read.
+   No toggle touched. ✔
+5. Belt-and-braces path: if step 3's start were refused by a
+   platform quirk (caught deliberately in the receiver), the
+   service is still running — dismissal never stops it — and its
+   next genuine state change repaints through `startForeground()`
+   (fix 3), which re-asserts the notification then. Revival is
+   guaranteed on the next repaint at the latest. ✔
+6. Stop path stays final: Chris taps **Stop watcher** (or the
+   in-app toggle) → `enabled=false` is persisted →
+   `stopForeground(REMOVE)` removes the notification
+   programmatically → no deleteIntent fires → nothing comes back.
+   ✔
+7. Pre-v1.8 behaviour in the same trace, for contrast: step 2
+   fires nothing (no deleteIntent existed); step 4 never happens;
+   the next repaint calls `nm.notify(1001, …)`, an update to the
+   dismissed record → stays hidden; only a manual off/on restart
+   reaches `startForeground()` again. Matches Chris's report word
+   for word. ✗ → ✔
+
+## Artifact
+
+- File: `cassidy-signal-check-v1.8.apk`
+- Size: **41,928 bytes**
+- SHA-256: **0b3731ddd29542404a6aff018a9e42545115a49f407e57af59214292e84679fe**
+- Package: `com.dewitt.signalcheck` — unchanged · versionCode **9** /
+  versionName **1.8** · minSdk 31 · targetSdk 35
+- Label: **"Cassidy Signal Check"**
+- Same Cassidy Lock prototype keystore as v1.0–v1.7, so it installs as
+  an in-place **update over v1.7**.
+- Built with `manual-build/build-v1.8.sh` (same daemon-free pipeline;
+  version bumped in `app/build.gradle`, `AndroidManifest.xml` — the
+  manifest is what aapt2 link stamps — and the script's BuildConfig).
+- Copy for delivery: `~/workspace/your_files/cassidy-signal-check-v1.8.apk`
+  (SHA-256 identical).
+
+## Verification (against the shipped APK)
+
+- `zipalign -c 4`: **Verification successful**.
+- `apksigner verify --print-certs`: signer cert SHA-256
+  **37ea9f22e8c64afa282cb8eabb445f6d0181b74131181d014989e1f9fe0333ba** —
+  identical to v1.7 / the Lock prototype cert.
+- `aapt dump badging`: package `com.dewitt.signalcheck`,
+  versionCode **9**, versionName **1.8**, label "Cassidy Signal Check".
+- **Permission diff vs v1.7: IDENTICAL** — exactly READ_PHONE_STATE,
+  ACCESS_FINE_LOCATION, FOREGROUND_SERVICE,
+  FOREGROUND_SERVICE_SPECIAL_USE, POST_NOTIFICATIONS,
+  ACCESS_WIFI_STATE, RECEIVE_BOOT_COMPLETED. Still **no INTERNET**,
+  no new permissions.
+- Manifest check: `.WatcherNotificationReceiver` present with
+  `exported=false` and the NOTIFICATION_DISMISSED intent-filter.
+- Dex check: classes.dex contains `WatcherNotificationReceiver`,
+  `com.dewitt.signalcheck.action.NOTIFICATION_DISMISSED` and
+  `com.dewitt.signalcheck.action.WATCH_REASSERT`.
+
+## First-run steps for v1.8 (for Chris)
+
+1. Install `cassidy-signal-check-v1.8.apk` over v1.7 (My Files →
+   Downloads → tap it → Update). No new permission prompt.
+2. With the watcher on, pull the shade down and tap **Clear all**.
+   The watcher notification should **come right back on its own** —
+   no toggling. (The widget watcher restarts itself after the
+   update per the v1.4 receiver, as before.)
+3. Tap **Stop watcher** in the notification (or flip the in-app
+   toggle off): the notification goes away and **stays** away —
+   dismissal-revival never resurrects a watcher you turned off.
+
+## Publish state
+
+- **Nothing is published** — the GitHub v1.8 release follows Chris's
+  on-device verification, like every earlier version.

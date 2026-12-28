@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.dewitt.signalcheck"
-    android:versionCode="8"
-    android:versionName="1.7">
+    android:versionCode="9"
+    android:versionName="1.8">
 
     <uses-sdk
         android:minSdkVersion="31"
@@ -91,6 +91,29 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Watcher notification self-heal (v1.8): the watcher
+             notification's deleteIntent points here. Since Android 13
+             the FGS notification is user-dismissible; after a Clear
+             all it never returned on its own — repaints updated it
+             through NotificationManager.notify(), which Android keeps
+             suppressed on a dismissed record, and only a service
+             restart (Chris toggling the watcher off/on) re-asserted
+             it via startForeground. The system fires the deleteIntent
+             at the moment of dismissal; this receiver hands the still-
+             running service an ACTION_REASSERT start and the service
+             re-asserts the notification via startForeground at once.
+             exported=false: the only sender is our own PendingIntent,
+             delivered with our own identity. No new permission — a
+             receiver declaration is not one, and the permission set is
+             byte-for-byte v1.7's. -->
+        <receiver
+            android:name=".WatcherNotificationReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.dewitt.signalcheck.action.NOTIFICATION_DISMISSED" />
             </intent-filter>
         </receiver>
 
