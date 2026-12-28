@@ -1,0 +1,45 @@
+// Signal Check — kept for the future clean Gradle rebuild (the shipping
+// APK is produced by manual-build/build.sh, the daemon-free AGP-steps
+// method used for Cassidy Lock, because Gradle's daemon socket is not
+// available in the build VM). Framework-only: no library dependencies.
+apply plugin: 'com.android.application'
+
+android {
+    namespace 'com.dewitt.signalcheck'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.dewitt.signalcheck"
+        minSdk 31
+        targetSdk 35
+        versionCode 1
+        versionName "1.0"
+    }
+
+    signingConfigs {
+        // Signing key and passwords are NOT stored in this repository.
+        // Point KEYSTORE_FILE at your own keystore and supply the
+        // passwords through the environment when building a release.
+        prototype {
+            storeFile file(System.getenv('KEYSTORE_FILE') ?: 'release.keystore')
+            storePassword System.getenv('KEYSTORE_STORE_PASSWORD')
+            keyAlias System.getenv('KEYSTORE_KEY_ALIAS') ?: 'signalcheck'
+            keyPassword System.getenv('KEYSTORE_KEY_PASSWORD')
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.prototype
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+}

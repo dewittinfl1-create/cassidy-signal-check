@@ -1,0 +1,581 @@
+package com.dewitt.signalcheck;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.location.LocationManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
+import android.telephony.CellIdentityLte;
+import android.telephony.CellIdentityNr;
+import android.telephony.CellInfo;
+import android.telephony.CellInfoLte;
+import android.telephony.CellInfoNr;
+import android.telephony.CellSignalStrengthLte;
+import android.telephony.CellSignalStrengthNr;
+import android.telephony.ServiceState;
+import android.telephony.SignalStrength;
+import android.telephony.TelephonyDisplayInfo;
+import android.telephony.TelephonyManager;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Reads the phone's live cellular state and turns it into an honest
+ * verdict.
+ *
+ * SA/NSA honesty rule: no single public API says "this is Standalone".
+ * The verdict combines (a) TelephonyDisplayInfo — the network type plus
+ * the carrier override (NR_NSA / NR_ADVANCED / LTE_CA…), which is the
+ * strongest single signal — and (b) the serving-cell pattern from cell
+ * info: an LTE cell as primary anchor with an NR leg riding secondary is
+ * the NSA pattern; an NR cell serving alone supports SA. Every verdict
+ * carries the evidence lines that produced it, and when the APIs cannot
+ * distinguish SA from NSA the verdict stays "5G" (mode undetermined)
+ * rather than guessing.
+ */
+public final class SignalReader {
+
+    private SignalReader() {
+    }
+
+    // ------------------------------------------------------------------
+    // Snapshot
+    // ------------------------------------------------------------------
+
+    public static final class Row {
+        public final String label;
+        public final String value;
+
+        Row(String label, String value) {
+            this.label = label;
+            this.value = value;
+        }
+    }
+
+    public static final class Snapshot {
+        public String verdict = "Reading…";
+        public final List<String> evidence = new ArrayList<>();
+        public final List<Row> rows = new ArrayList<>();
+        public String note;              // permission / location limitation note, or null
+        // Widget one-liners.
+        public String bandText = "";
+        public String carrierText = "";
+        public String signalText = "";
+        public boolean hasPhonePermission;
+        public boolean hasLocationPermission;
+    }
+
+    public static boolean hasPhone(Context c) {
+        return c.checkSelfPermission(Manifest.permission.READ_PHONE_STATE)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    public static boolean hasLocation(Context c) {
+        return c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    // ------------------------------------------------------------------
+    // Main entry points
+    // ------------------------------------------------------------------
+
+    /**
+     * Full read for the app. displayInfo / signalStrength come from the
+     * activity's TelephonyCallback (may be null before the first
+     * callback lands); cells come from the latest cell-info delivery
+     * (may be null/empty — the reader falls back to a synchronous
+     * getAllCellInfo()).
+     */
+    public static Snapshot read(Context ctx, TelephonyDisplayInfo displayInfo,
+                                SignalStrength signalStrength, List<CellInfo> cells) {
+        Snapshot s = new Snapshot();
+        s.hasPhonePermission = hasPhone(ctx);
+        s.hasLocationPermission = hasLocation(ctx);
+        TelephonyManager tm =
+                (TelephonyManager) ctx.getSystemService(Context.TELEPHONY_SERVICE);
+        if (tm == null) {
+            s.verdict = "No service";
+            s.evidence.add("No telephony service on this device.");
+            return s;
+        }
+        if (cells == null && s.hasLocationPermission) {
+            try {
+                cells = tm.getAllCellInfo();
+            } catch (RuntimeException ignored) {
+                cells = null;
+            }
+        }
+        fill(ctx, tm, s, displayInfo, signalStrength, cells);
+        return s;
+    }
+
+    /**
+     * Synchronous read for the widget: no TelephonyDisplayInfo exists
+     * outside a registered callback, so the widget verdict is computed
+     * from the data network type + serving-cell pattern only. Same
+     * honesty rules — if those cannot separate SA from NSA, the widget
+     * says "5G" too.
+     */
+    public static Snapshot readWidget(Context ctx) {
+        Snapshot s = new Snapshot();
+        s.hasPhonePermission = hasPhone(ctx);
+        s.hasLocationPermission = hasLocation(ctx);
+        TelephonyManager tm =
+                (TelephonyManager) ctx.getSystemService(Context.TELEPHONY_SERVICE);
+        if (tm == null) {
+            s.verdict = "No service";
+            return s;
+        }
+        List<CellInfo> cells = null;
+        if (s.hasLocationPermission) {
+            try {
+                cells = tm.getAllCellInfo();
+            } catch (RuntimeException ignored) {
+                cells = null;
+            }
+        }
+        fill(ctx, tm, s, null, null, cells);
+        return s;
+    }
+
+    // ------------------------------------------------------------------
+    // Core
+    // ------------------------------------------------------------------
+
+    private static void fill(Context ctx, TelephonyManager tm, Snapshot s,
+                             TelephonyDisplayInfo displayInfo,
+                             SignalStrength signalStrength, List<CellInfo> cells) {
+        // ---- Wi-Fi state (no extra permission needed for state/band) --
+        boolean wifiConnected = false;
+        int wifiFreqMhz = -1;
+        try {
+            ConnectivityManager cm =
+                    (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                Network n = cm.getActiveNetwork();
+                NetworkCapabilities caps = n == null ? null : cm.getNetworkCapabilities(n);
+                wifiConnected = caps != null
+                        && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+            }
+            if (wifiConnected) {
+                WifiManager wm =
+                        (WifiManager) ctx.getApplicationContext()
+                                .getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    WifiInfo wi = wm.getConnectionInfo();
+                    if (wi != null) wifiFreqMhz = wi.getFrequency();
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Wi-Fi state is a detail row only; never let it break the read.
+        }
+
+        // ---- Permission-limited mode ----------------------------------
+        if (!s.hasPhonePermission) {
+            s.verdict = wifiConnected ? "Wi-Fi (cellular idle)" : "Permission needed";
+            s.note = "Signal Check needs Phone permission to read the network type "
+                    + "and Location permission for cell bands — Android hides cell "
+                    + "details without it. Nothing is sent anywhere; this app has "
+                    + "no internet permission.";
+            if (wifiConnected) {
+                s.rows.add(new Row("Wi-Fi", wifiText(wifiFreqMhz)));
+                s.carrierText = "Wi-Fi";
+                s.signalText = "Cellular: permission needed";
+            }
+            return;
+        }
+
+        // ---- Service state ---------------------------------------------
+        boolean inService = false;
+        try {
+            ServiceState ss = tm.getServiceState();
+            inService = ss != null && ss.getState() == ServiceState.STATE_IN_SERVICE;
+        } catch (RuntimeException ignored) {
+        }
+
+        int dataType = TelephonyManager.NETWORK_TYPE_UNKNOWN;
+        int voiceType = TelephonyManager.NETWORK_TYPE_UNKNOWN;
+        try {
+            dataType = tm.getDataNetworkType();
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            voiceType = tm.getVoiceNetworkType();
+        } catch (RuntimeException ignored) {
+        }
+
+        // ---- Cell pattern ----------------------------------------------
+        CellFacts facts = new CellFacts();
+        if (cells != null) facts.absorb(cells);
+
+        // ---- Verdict ----------------------------------------------------
+        int netType = displayInfo != null ? displayInfo.getNetworkType() : dataType;
+        int override = displayInfo != null
+                ? displayInfo.getOverrideNetworkType()
+                : TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NONE;
+
+        if (wifiConnected && (!inService
+                || netType == TelephonyManager.NETWORK_TYPE_UNKNOWN)) {
+            s.verdict = "Wi-Fi (cellular idle)";
+            s.evidence.add("Wi-Fi is connected and cellular data is idle.");
+        } else if (!inService
+                && netType == TelephonyManager.NETWORK_TYPE_UNKNOWN
+                && !facts.anyServing()) {
+            s.verdict = "No service";
+            s.evidence.add("The modem reports no service and no serving cell.");
+        } else if (override == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA) {
+            s.verdict = "5G NSA (LTE-anchored)";
+            s.evidence.add("Display info: " + networkTypeName(netType)
+                    + ", override NR_NSA — the carrier is presenting this "
+                    + "connection as non-standalone 5G.");
+        } else if (override == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED) {
+            s.verdict = "5G";
+            s.evidence.add("Display info: " + networkTypeName(netType)
+                    + ", override NR_ADVANCED (marketed as 5G Advanced / UW) — "
+                    + "the override alone does not prove standalone.");
+            applyCellPatternEvidence(s, facts, netType);
+        } else if (override == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_ADVANCED_PRO
+                || override == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_CA) {
+            s.verdict = "LTE-Advanced";
+            s.evidence.add("Display info: LTE with carrier aggregation "
+                    + "(override " + overrideName(override) + ").");
+        } else if (netType == TelephonyManager.NETWORK_TYPE_NR) {
+            // No NSA override. Let the cell pattern speak.
+            if (facts.lteServing && facts.nrConnected) {
+                s.verdict = "5G NSA (LTE-anchored)";
+                s.evidence.add("Display info: NR, no NSA override, BUT the "
+                        + "serving pattern is an LTE anchor with an NR leg — "
+                        + "the NSA pattern.");
+            } else if (facts.nrServing && !facts.lteServing) {
+                s.verdict = "5G Standalone (SA)";
+                s.evidence.add("Display info: NR, no NSA override, and the "
+                        + "only serving cell is NR — no LTE anchor.");
+            } else {
+                s.verdict = "5G";
+                s.evidence.add("Display info: NR with no NSA override. Cell "
+                        + "details are not available to confirm the anchor, "
+                        + "so the mode stays undetermined rather than guessed.");
+            }
+            applyCellPatternEvidence(s, facts, netType);
+        } else if (netType == TelephonyManager.NETWORK_TYPE_LTE) {
+            if (facts.nrConnected) {
+                // LTE is the registered data type but an NR leg is
+                // connected: classic NSA where display info lags.
+                s.verdict = "5G NSA (LTE-anchored)";
+                s.evidence.add("Data network is LTE-anchored with an NR leg "
+                        + "connected — the NSA pattern.");
+            } else {
+                s.verdict = "LTE";
+                s.evidence.add("Display info: LTE, no NR leg connected.");
+            }
+            applyCellPatternEvidence(s, facts, netType);
+        } else if (netType == TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+            s.verdict = inService ? "5G" : "No service";
+            s.evidence.add(inService
+                    ? "The modem is in service but is not reporting a network "
+                    + "type right now."
+                    : "The modem reports no service.");
+        } else {
+            s.verdict = networkTypeName(netType);
+            s.evidence.add("Display info: " + networkTypeName(netType) + ".");
+        }
+
+        // ---- Detail rows -------------------------------------------------
+        String operator = safe(tm::getNetworkOperatorName);
+        String simOperator = safe(tm::getSimOperatorName);
+        if (notEmpty(operator)) s.rows.add(new Row("Carrier", operator));
+        if (notEmpty(simOperator) && !simOperator.equals(operator)) {
+            s.rows.add(new Row("SIM operator", simOperator));
+        }
+        s.rows.add(new Row("Roaming", tm.isNetworkRoaming() ? "Yes" : "No"));
+        if (dataType != TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+            s.rows.add(new Row("Data network", networkTypeName(dataType)));
+        }
+        if (voiceType != TelephonyManager.NETWORK_TYPE_UNKNOWN) {
+            s.rows.add(new Row("Voice network", networkTypeName(voiceType)));
+        }
+        if (displayInfo != null) {
+            s.rows.add(new Row("Display info",
+                    networkTypeName(displayInfo.getNetworkType())
+                            + " · override " + overrideName(displayInfo.getOverrideNetworkType())));
+        }
+
+        if (facts.nr != null) {
+            CellIdentityNr id = (CellIdentityNr) facts.nr.getCellIdentity();
+            CellSignalStrengthNr sig = (CellSignalStrengthNr) facts.nr.getCellSignalStrength();
+            String bands = nrBands(id);
+            if (bands != null) s.rows.add(new Row("NR band", bands));
+            if (ok(id.getNrarfcn())) s.rows.add(new Row("NR-ARFCN", String.valueOf(id.getNrarfcn())));
+            if (ok(id.getPci())) s.rows.add(new Row("NR PCI", String.valueOf(id.getPci())));
+            if (ok(id.getTac())) s.rows.add(new Row("NR TAC", String.valueOf(id.getTac())));
+            if (ok(sig.getSsRsrp())) s.rows.add(new Row("SS-RSRP", sig.getSsRsrp() + " dBm"));
+            if (ok(sig.getSsRsrq())) s.rows.add(new Row("SS-RSRQ", sig.getSsRsrq() + " dB"));
+            if (ok(sig.getSsSinr())) s.rows.add(new Row("SS-SINR", sig.getSsSinr() + " dB"));
+        }
+        if (facts.lte != null) {
+            CellIdentityLte id = (CellIdentityLte) facts.lte.getCellIdentity();
+            CellSignalStrengthLte sig = (CellSignalStrengthLte) facts.lte.getCellSignalStrength();
+            String band = lteBandLabel(id.getEarfcn());
+            s.rows.add(new Row(facts.lteServing && facts.nrConnected
+                            ? "LTE anchor band" : "LTE band",
+                    band != null ? band : "EARFCN " + id.getEarfcn()));
+            if (ok(id.getEarfcn())) s.rows.add(new Row("EARFCN", String.valueOf(id.getEarfcn())));
+            if (ok(id.getPci())) s.rows.add(new Row("LTE PCI", String.valueOf(id.getPci())));
+            if (ok(sig.getRsrp())) s.rows.add(new Row("RSRP", sig.getRsrp() + " dBm"));
+            if (ok(sig.getRsrq())) s.rows.add(new Row("RSRQ", sig.getRsrq() + " dB"));
+            if (ok(sig.getRssi())) s.rows.add(new Row("RSSI", sig.getRssi() + " dBm"));
+        }
+
+        int level = -1;
+        if (signalStrength != null) {
+            try {
+                level = signalStrength.getLevel();
+            } catch (RuntimeException ignored) {
+            }
+        }
+        if (level < 0 && facts.nr != null) level = ((CellSignalStrengthNr) facts.nr.getCellSignalStrength()).getLevel();
+        if (level < 0 && facts.lte != null) level = ((CellSignalStrengthLte) facts.lte.getCellSignalStrength()).getLevel();
+        if (level >= 0) {
+            s.rows.add(new Row("Signal level", level + " of 4 (" + levelName(level) + ")"));
+            s.signalText = "Signal: " + levelName(level) + " (" + level + "/4)";
+        }
+
+        if (wifiConnected) {
+            s.rows.add(new Row("Wi-Fi", wifiText(wifiFreqMhz)));
+        }
+
+        // ---- Limitation note ---------------------------------------------
+        if (!s.hasLocationPermission) {
+            s.note = "Location permission is off, so Android hides the cell "
+                    + "bands and signal numbers. The verdict above still uses "
+                    + "the network/display info. Grant Location to see bands.";
+        } else if (!locationEnabled(ctx)) {
+            s.note = "Location services are off, so Android returns no cell "
+                    + "details (bands, PCI, RSRP). The verdict still uses the "
+                    + "network/display info; turn Location on for full detail.";
+        } else if (cells != null && cells.isEmpty()) {
+            s.note = "Android returned no cell info on the last read — some "
+                    + "carriers/devices throttle it. The verdict uses the "
+                    + "network/display info; tap Refresh to try again.";
+        }
+
+        // ---- Widget one-liners ----------------------------------------------
+        s.carrierText = notEmpty(operator) ? operator : "";
+        if (facts.nr != null) {
+            String bands = nrBands((CellIdentityNr) facts.nr.getCellIdentity());
+            s.bandText = bands != null ? bands : "5G NR";
+        } else if (facts.lte != null) {
+            String band = lteBandLabel(((CellIdentityLte) facts.lte.getCellIdentity()).getEarfcn());
+            s.bandText = band != null ? band
+                    : "LTE · EARFCN " + ((CellIdentityLte) facts.lte.getCellIdentity()).getEarfcn();
+        }
+        if (s.signalText.isEmpty() && wifiConnected) {
+            s.signalText = "Wi-Fi connected";
+        }
+    }
+
+    private static void applyCellPatternEvidence(Snapshot s, CellFacts f, int netType) {
+        if (f.nr != null && f.lte != null) {
+            s.evidence.add("Serving: " + describeLte(f.lte) + " anchor + "
+                    + describeNr(f.nr) + " leg connected.");
+        } else if (f.nr != null) {
+            s.evidence.add("Serving: " + describeNr(f.nr) + " only — no LTE anchor seen.");
+        } else if (f.lte != null) {
+            s.evidence.add("Serving: " + describeLte(f.lte) + ".");
+        }
+    }
+
+    private static String describeNr(CellInfoNr nr) {
+        String bands = nrBands((CellIdentityNr) nr.getCellIdentity());
+        return "NR " + (bands != null ? bands : "(band n/a)");
+    }
+
+    private static String describeLte(CellInfoLte lte) {
+        String band = lteBandLabel(((CellIdentityLte) lte.getCellIdentity()).getEarfcn());
+        return "LTE " + (band != null ? band : "EARFCN " + ((CellIdentityLte) lte.getCellIdentity()).getEarfcn());
+    }
+
+    // ------------------------------------------------------------------
+    // Cell facts
+    // ------------------------------------------------------------------
+
+    private static final class CellFacts {
+        CellInfoNr nr;          // best NR cell (serving preferred)
+        CellInfoLte lte;        // best LTE cell (serving preferred)
+        boolean nrServing;
+        boolean nrConnected;
+        boolean lteServing;
+
+        boolean anyServing() {
+            return nrServing || lteServing;
+        }
+
+        void absorb(List<CellInfo> cells) {
+            for (CellInfo ci : cells) {
+                if (ci instanceof CellInfoNr) {
+                    CellInfoNr n = (CellInfoNr) ci;
+                    boolean serving = n.isRegistered()
+                            || n.getCellConnectionStatus() == CellInfo.CONNECTION_PRIMARY_SERVING
+                            || n.getCellConnectionStatus() == CellInfo.CONNECTION_SECONDARY_SERVING;
+                    if (serving) nrConnected = true;
+                    if (n.isRegistered()
+                            || n.getCellConnectionStatus() == CellInfo.CONNECTION_PRIMARY_SERVING) {
+                        nrServing = true;
+                    }
+                    if (nr == null || (serving && !nrWasServing(nr))) nr = n;
+                } else if (ci instanceof CellInfoLte) {
+                    CellInfoLte l = (CellInfoLte) ci;
+                    boolean serving = l.isRegistered()
+                            || l.getCellConnectionStatus() == CellInfo.CONNECTION_PRIMARY_SERVING;
+                    if (serving) lteServing = true;
+                    if (lte == null || (serving && !lteWasServing(lte))) lte = l;
+                }
+            }
+        }
+
+        private boolean nrWasServing(CellInfoNr n) {
+            return n.isRegistered()
+                    || n.getCellConnectionStatus() == CellInfo.CONNECTION_PRIMARY_SERVING
+                    || n.getCellConnectionStatus() == CellInfo.CONNECTION_SECONDARY_SERVING;
+        }
+
+        private boolean lteWasServing(CellInfoLte l) {
+            return l.isRegistered()
+                    || l.getCellConnectionStatus() == CellInfo.CONNECTION_PRIMARY_SERVING;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------
+
+    private interface Getter {
+        String get();
+    }
+
+    private static String safe(Getter g) {
+        try {
+            return g.get();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static boolean notEmpty(String v) {
+        return v != null && !v.trim().isEmpty();
+    }
+
+    /** CellInfo uses Integer.MAX_VALUE for "unavailable". */
+    private static boolean ok(int v) {
+        return v != Integer.MAX_VALUE && v != Integer.MIN_VALUE;
+    }
+
+    private static boolean locationEnabled(Context ctx) {
+        try {
+            LocationManager lm =
+                    (LocationManager) ctx.getSystemService(Context.LOCATION_SERVICE);
+            return lm != null && lm.isLocationEnabled();
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static String wifiText(int freqMhz) {
+        if (freqMhz <= 0) return "Connected";
+        String band = freqMhz >= 4900 ? "5 GHz" : "2.4 GHz";
+        return "Connected · " + band + " (" + freqMhz + " MHz)";
+    }
+
+    private static String nrBands(CellIdentityNr id) {
+        try {
+            int[] bands = id.getBands();
+            if (bands == null || bands.length == 0) return null;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < bands.length; i++) {
+                if (i > 0) sb.append(", ");
+                sb.append('n').append(bands[i]);
+            }
+            return sb.toString();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * DL EARFCN → LTE band for the bands that matter here (Verizon's
+     * 2/4/5/13/66 first, plus common neighbours). Returns null when the
+     * EARFCN falls outside the mapped ranges — the raw EARFCN is shown
+     * instead of a guess.
+     */
+    static String lteBandLabel(int earfcn) {
+        if (!ok(earfcn) || earfcn < 0) return null;
+        int[][] ranges = {
+                {0, 599, 1}, {600, 1199, 2}, {1200, 1949, 3}, {1950, 2399, 4},
+                {2400, 2649, 5}, {2650, 2749, 53}, {2750, 3449, 7},
+                {3450, 3799, 22}, {3800, 4149, 42}, {4150, 4749, 43},
+                {4750, 4949, 44}, {5010, 5179, 12}, {5180, 5279, 13},
+                {5280, 5379, 14}, {5730, 5849, 17}, {6150, 6449, 20},
+                {6600, 7399, 25}, {8040, 8689, 25}, {8690, 9039, 26},
+                {9040, 9599, 27}, {9770, 9869, 30}, {9870, 9919, 31},
+                {39650, 41589, 41}, {46790, 54539, 46}, {55240, 56709, 48},
+                {66436, 67335, 66}, {67336, 68585, 70}, {68586, 68935, 71},
+        };
+        for (int[] r : ranges) {
+            if (earfcn >= r[0] && earfcn <= r[1]) return "B" + r[2];
+        }
+        return null;
+    }
+
+    static String levelName(int level) {
+        switch (level) {
+            case 0: return "Poor";
+            case 1: return "Fair";
+            case 2: return "Good";
+            case 3: return "Great";
+            case 4: return "Excellent";
+            default: return "Unknown";
+        }
+    }
+
+    static String overrideName(int override) {
+        switch (override) {
+            case TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NONE: return "NONE";
+            case TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_CA: return "LTE_CA";
+            case TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_ADVANCED_PRO: return "LTE_ADVANCED_PRO";
+            case TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA: return "NR_NSA";
+            case TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED: return "NR_ADVANCED";
+            default: return "UNKNOWN(" + override + ")";
+        }
+    }
+
+    static String networkTypeName(int t) {
+        switch (t) {
+            case TelephonyManager.NETWORK_TYPE_UNKNOWN: return "Unknown";
+            case TelephonyManager.NETWORK_TYPE_GPRS: return "GPRS (2G)";
+            case TelephonyManager.NETWORK_TYPE_EDGE: return "EDGE (2G)";
+            case TelephonyManager.NETWORK_TYPE_UMTS: return "UMTS (3G)";
+            case TelephonyManager.NETWORK_TYPE_CDMA: return "CDMA (3G)";
+            case TelephonyManager.NETWORK_TYPE_EVDO_0: return "EVDO rev.0 (3G)";
+            case TelephonyManager.NETWORK_TYPE_EVDO_A: return "EVDO rev.A (3G)";
+            case TelephonyManager.NETWORK_TYPE_1xRTT: return "1xRTT (3G)";
+            case TelephonyManager.NETWORK_TYPE_HSDPA: return "HSDPA (3G)";
+            case TelephonyManager.NETWORK_TYPE_HSUPA: return "HSUPA (3G)";
+            case TelephonyManager.NETWORK_TYPE_HSPA: return "HSPA (3G)";
+            case TelephonyManager.NETWORK_TYPE_IDEN: return "iDEN";
+            case TelephonyManager.NETWORK_TYPE_EVDO_B: return "EVDO rev.B (3G)";
+            case TelephonyManager.NETWORK_TYPE_LTE: return "LTE";
+            case TelephonyManager.NETWORK_TYPE_EHRPD: return "eHRPD";
+            case TelephonyManager.NETWORK_TYPE_HSPAP: return "HSPA+ (3G)";
+            case TelephonyManager.NETWORK_TYPE_GSM: return "GSM (2G)";
+            case TelephonyManager.NETWORK_TYPE_TD_SCDMA: return "TD-SCDMA (3G)";
+            case TelephonyManager.NETWORK_TYPE_IWLAN: return "IWLAN (Wi-Fi)";
+            case TelephonyManager.NETWORK_TYPE_NR: return "NR (5G)";
+            default: return "Type " + t;
+        }
+    }
+}

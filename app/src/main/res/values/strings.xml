@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Signal Check</string>
+    <string name="widget_description">Live cellular verdict: 5G Standalone / NSA / LTE, band, signal and carrier.</string>
+</resources>
