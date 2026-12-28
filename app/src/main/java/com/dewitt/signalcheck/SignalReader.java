@@ -35,6 +35,26 @@ import java.util.List;
  * carries the evidence lines that produced it, and when the APIs cannot
  * distinguish SA from NSA the verdict stays "5G" (mode undetermined)
  * rather than guessing.
+ *
+ * v1.5: the "Data network" detail row uses the same determination
+ * (dataNetworkLabel) instead of the raw getDataNetworkType() name —
+ * that raw value reads "LTE" under NSA, because the LTE anchor is the
+ * registered data bearer there, even with an NR leg connected and
+ * carrying traffic.
+ *
+ * v1.7: the headline verdict now makes the same call as the Data
+ * network row. Through v1.6 the verdict was the more conservative of
+ * the two: in the NR_ADVANCED state (LTE anchor + NR leg) the row
+ * said "5G NSA" while the headline — and with it the widget and the
+ * watcher notification, which render the verdict — said plain "5G",
+ * and the verdict's own NR/LTE branches still keyed their NSA test
+ * on nrConnected, the registration-based flag v1.6 had already
+ * retired from the row for exactly this device behaviour. Chris's
+ * ask (Dec 28, 2026): know whether it's NSA or SA at the very top of
+ * the app and in the notification. So the verdict's NSA test is now
+ * nrLegPresent() everywhere, the determined flavours headline as
+ * "5G NSA" / "5G SA", and plain "5G" remains only for the genuinely
+ * undeterminable NR states. Evidence lines are unchanged.
  */
 public final class SignalReader {
 
@@ -66,6 +86,18 @@ public final class SignalReader {
         public String signalText = "";
         /** v1.2: compact Wi-Fi one-liner for the widget/notification. */
         public String wifiText = "";
+        /**
+         * v1.5: the "Data network" value as the connection actually is —
+         * "5G SA" / "5G NSA" / "5G" when NR is involved, instead of the
+         * raw getDataNetworkType() name (which reads "LTE" under NSA,
+         * because the LTE anchor is the registered data type there).
+         * Computed by dataNetworkLabel() from the same determination as
+         * the verdict; rendered by the app detail list. Since v1.7 the
+         * verdict itself makes the same call, so the widget and the
+         * watcher notification — which carry the verdict — agree with
+         * this row in every state.
+         */
+        public String dataText = "";
         public boolean hasPhonePermission;
         public boolean hasLocationPermission;
     }
@@ -225,12 +257,17 @@ public final class SignalReader {
             s.verdict = "No service";
             s.evidence.add("The modem reports no service and no serving cell.");
         } else if (override == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA) {
-            s.verdict = "5G NSA (LTE-anchored)";
+            s.verdict = "5G NSA";
             s.evidence.add("Display info: " + networkTypeName(netType)
                     + ", override NR_NSA — the carrier is presenting this "
                     + "connection as non-standalone 5G.");
         } else if (override == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED) {
-            s.verdict = "5G";
+            // v1.7: the headline makes the same call as the Data
+            // network row. The override alone proves neither flavour,
+            // but the serving pattern can separate them (nrHeadline
+            // applies the row's own tests); when it can't, the
+            // headline stays "5G", exactly as the row does.
+            s.verdict = nrHeadline(facts);
             s.evidence.add("Display info: " + networkTypeName(netType)
                     + ", override NR_ADVANCED (marketed as 5G Advanced / UW) — "
                     + "the override alone does not prove standalone.");
@@ -241,14 +278,18 @@ public final class SignalReader {
             s.evidence.add("Display info: LTE with carrier aggregation "
                     + "(override " + overrideName(override) + ").");
         } else if (netType == TelephonyManager.NETWORK_TYPE_NR) {
-            // No NSA override. Let the cell pattern speak.
-            if (facts.lteServing && facts.nrConnected) {
-                s.verdict = "5G NSA (LTE-anchored)";
+            // No NSA override. Let the cell pattern speak — with the
+            // same tests, in the same order, as nrHeadline() and the
+            // Data network row (v1.7): the NSA test is nrLegPresent(),
+            // not the registration-based nrConnected this branch used
+            // through v1.6, so headline and row cannot disagree.
+            if (facts.lteServing && facts.nrLegPresent()) {
+                s.verdict = "5G NSA";
                 s.evidence.add("Display info: NR, no NSA override, BUT the "
                         + "serving pattern is an LTE anchor with an NR leg — "
                         + "the NSA pattern.");
             } else if (facts.nrServing && !facts.lteServing) {
-                s.verdict = "5G Standalone (SA)";
+                s.verdict = "5G SA";
                 s.evidence.add("Display info: NR, no NSA override, and the "
                         + "only serving cell is NR — no LTE anchor.");
             } else {
@@ -259,10 +300,15 @@ public final class SignalReader {
             }
             applyCellPatternEvidence(s, facts, netType);
         } else if (netType == TelephonyManager.NETWORK_TYPE_LTE) {
-            if (facts.nrConnected) {
-                // LTE is the registered data type but an NR leg is
-                // connected: classic NSA where display info lags.
-                s.verdict = "5G NSA (LTE-anchored)";
+            if (facts.nrLegPresent()) {
+                // LTE is the registered data type but an NR leg is in
+                // the serving pattern: classic NSA where display info
+                // lags. v1.7: the leg test is nrLegPresent(), the same
+                // one the Data network row has used since v1.6 — this
+                // branch stayed on nrConnected through v1.6, so the
+                // headline could still say "LTE" in the state where
+                // the row already said "5G NSA".
+                s.verdict = "5G NSA";
                 s.evidence.add("Data network is LTE-anchored with an NR leg "
                         + "connected — the NSA pattern.");
             } else {
@@ -289,8 +335,14 @@ public final class SignalReader {
             s.rows.add(new Row("SIM operator", simOperator));
         }
         s.rows.add(new Row("Roaming", tm.isNetworkRoaming() ? "Yes" : "No"));
+        // v1.5: the Data network row shows the connection as it actually
+        // is (5G SA / 5G NSA / 5G), not the raw reported data type —
+        // under NSA getDataNetworkType() returns LTE because the LTE
+        // anchor is the registered bearer, which is how Chris's phone
+        // could show "Data network: LTE" with an NR n77 leg connected.
+        s.dataText = dataNetworkLabel(dataType, netType, override, facts);
         if (dataType != TelephonyManager.NETWORK_TYPE_UNKNOWN) {
-            s.rows.add(new Row("Data network", networkTypeName(dataType)));
+            s.rows.add(new Row("Data network", s.dataText));
         }
         if (voiceType != TelephonyManager.NETWORK_TYPE_UNKNOWN) {
             s.rows.add(new Row("Voice network", networkTypeName(voiceType)));
@@ -374,6 +426,85 @@ public final class SignalReader {
         }
     }
 
+    /**
+     * v1.7: the headline flavour for an NR-involved state whose
+     * display branch does not split the flavours itself (the
+     * NR_ADVANCED override branch). Applies exactly the pattern tests
+     * dataNetworkLabel() applies — LTE anchor serving with an NR leg
+     * present is NSA; NR serving with no LTE anchor is SA; anything
+     * less determined stays "5G" — so the headline, and with it the
+     * widget and the watcher notification (both render the verdict),
+     * make the same call as the Data network row. The NR and LTE
+     * verdict branches in fill() apply these same tests inline, in
+     * the same order, next to their own evidence lines.
+     */
+    private static String nrHeadline(CellFacts f) {
+        if (f.lteServing && f.nrLegPresent()) return "5G NSA";
+        if (f.nrServing && !f.lteServing) return "5G SA";
+        return "5G";
+    }
+
+    /**
+     * v1.5: the "Data network" label, derived from the same signals as
+     * the verdict (display-info type + override + serving-cell pattern),
+     * so the detail row names the connection the phone is actually
+     * using:
+     *   - NR serving alone (no LTE anchor)        -> "5G SA"
+     *   - LTE anchor with an NR leg (EN-DC)       -> "5G NSA"
+     *     (includes the case where the raw data type reports LTE —
+     *     the registered bearer under NSA — with an NR leg connected,
+     *     and the explicit NR_NSA override)
+     *   - NR present, SA/NSA not separable        -> "5G"
+     *   - anything else                           -> the raw type's name
+     *     ("LTE" stays "LTE"; legacy types keep their existing labels)
+     * Same honesty rule as the verdict: when the signals cannot
+     * separate SA from NSA, the label says "5G", never a guess.
+     *
+     * v1.6: "NR leg connected" in these branches means
+     * CellFacts.nrLegPresent() — an NR cell present in the serving
+     * pattern, the same determination behind the "Serving:" evidence
+     * line — NOT CellFacts.nrConnected (registered / serving-status
+     * based). On Chris's Samsung the EN-DC leg is delivered
+     * unregistered with an unreported connection status, so
+     * nrConnected stayed false in the exact state v1.5 was built for
+     * and the LTE branch fell back to the raw "LTE".
+     */
+    private static String dataNetworkLabel(int dataType, int netType,
+                                           int override, CellFacts f) {
+        if (override == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA) {
+            return "5G NSA";
+        }
+        if (netType == TelephonyManager.NETWORK_TYPE_NR) {
+            if (f.lteServing && f.nrLegPresent()) return "5G NSA";
+            if (f.nrServing && !f.lteServing) return "5G SA";
+            return "5G";
+        }
+        if (netType == TelephonyManager.NETWORK_TYPE_LTE) {
+            // LTE-anchored with an NR leg connected is NSA, even though
+            // the raw data type reads LTE (Chris's Dec 28 screenshot).
+            // v1.6: the leg test is nrLegPresent() — the serving
+            // pattern's own determination, the one the "Serving:" line
+            // prints — not nrConnected. On Chris's phone the EN-DC leg
+            // arrives unregistered with an unreported connection
+            // status, so nrConnected never fired and v1.5 fell through
+            // to the raw "LTE" here (and the NR_ADVANCED fallback
+            // branch below was unreachable: this branch returns first).
+            if (f.nrLegPresent()) return "5G NSA";
+            return networkTypeName(dataType);
+        }
+        if (override == TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED
+                || dataType == TelephonyManager.NETWORK_TYPE_NR) {
+            // NR is in play but the display type took another branch
+            // (e.g. widget reads, where netType mirrors the data type):
+            // let the cell pattern separate SA from NSA if it can.
+            if (f.lteServing && f.nrLegPresent()) return "5G NSA";
+            if (f.nrServing && !f.lteServing) return "5G SA";
+            if (f.nrLegPresent()) return "5G";
+            return networkTypeName(dataType);
+        }
+        return networkTypeName(dataType);
+    }
+
     private static void applyCellPatternEvidence(Snapshot s, CellFacts f, int netType) {
         if (f.nr != null && f.lte != null) {
             s.evidence.add("Serving: " + describeLte(f.lte) + " anchor + "
@@ -408,6 +539,26 @@ public final class SignalReader {
 
         boolean anyServing() {
             return nrServing || lteServing;
+        }
+
+        /**
+         * v1.6: the NR leg as the serving pattern itself shows it —
+         * an NR cell present in the pattern. This is the same test
+         * applyCellPatternEvidence() uses when it prints "NR … leg
+         * connected", and it is NOT the same as nrConnected: on some
+         * devices (Chris's Samsung, Dec 28, 2026) the EN-DC NR leg is
+         * delivered present but unregistered, with a connection status
+         * that is neither PRIMARY_SERVING nor SECONDARY_SERVING, so
+         * nrConnected stays false while the leg is up and carrying
+         * traffic. v1.5's Data network label keyed on nrConnected and
+         * fell back to the raw "LTE" for exactly that state, while the
+         * Serving line — keyed on presence — said the leg was
+         * connected. Pattern descriptions (the Data network label) use
+         * this test, so the label and the Serving line can never
+         * disagree again.
+         */
+        boolean nrLegPresent() {
+            return nr != null;
         }
 
         void absorb(List<CellInfo> cells) {

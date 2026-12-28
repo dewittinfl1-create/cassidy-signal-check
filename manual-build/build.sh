@@ -1,5 +1,5 @@
 #!/bin/bash
-# Daemon-free build of Cassidy Signal Check v1.3 (single-process AGP-steps method,
+# Daemon-free build of Cassidy Signal Check v1.7 (single-process AGP-steps method,
 # same family as the Cassidy Lock manual builds).
 #
 # Why not Gradle: in this environment, direct TCP between processes is
@@ -20,7 +20,7 @@ export PATH="$JDK:$PATH"
 SRC=$P/app/src/main
 W=$P/manual-build/work
 rm -rf "$W"; mkdir -p "$W/gen" "$W/classes" "$W/dex"
-OUT=$P/signal-check-v1.3.apk
+OUT=$P/cassidy-signal-check-v1.7.apk
 
 echo "== resources: compile + link"
 $BT/aapt2 compile --dir "$SRC/res" -o "$W/res.zip"
@@ -36,8 +36,8 @@ public final class BuildConfig {
   public static final boolean DEBUG = false;
   public static final String APPLICATION_ID = "com.dewitt.signalcheck";
   public static final String BUILD_TYPE = "release";
-  public static final int VERSION_CODE = 4;
-  public static final String VERSION_NAME = "1.3";
+  public static final int VERSION_CODE = 8;
+  public static final String VERSION_NAME = "1.7";
 }
 EOF
 

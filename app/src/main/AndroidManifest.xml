@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.dewitt.signalcheck"
-    android:versionCode="4"
-    android:versionName="1.3">
+    android:versionCode="8"
+    android:versionName="1.7">
 
     <uses-sdk
         android:minSdkVersion="31"
@@ -32,6 +32,14 @@
          nearby devices, not reading your own connection. This is the
          ONLY permission v1.2 adds. -->
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- v1.4 watcher restart: RECEIVE_BOOT_COMPLETED lets the
+         WatcherRestartReceiver hear BOOT_COMPLETED so a watcher the
+         user left enabled comes back after a reboot (and, via
+         MY_PACKAGE_REPLACED in the same receiver, after an in-place
+         app update — the v1.3-update bug Chris reported). It is a
+         normal install-time permission, no runtime prompt. This is
+         the ONLY permission v1.4 adds. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- NOTE: deliberately NO android.permission.INTERNET. Fully offline. -->
 
     <application
@@ -65,13 +73,36 @@
                 android:resource="@xml/widget_signal_info" />
         </receiver>
 
+        <!-- Watcher restart (v1.4): an in-place update kills the
+             foreground service and, before this receiver existed,
+             nothing restarted it even though the enabled preference
+             survived — Chris had to toggle the switch off/on after
+             the v1.3 update. On MY_PACKAGE_REPLACED (this app was
+             just updated) and BOOT_COMPLETED (device rebooted), the
+             receiver repaints the widget and, if the watcher
+             preference is enabled, restarts the service. Both
+             broadcasts are protected system broadcasts (only the
+             system can send them) and both are exempt cases for
+             background foreground-service starts, so exported=false
+             is correct. -->
+        <receiver
+            android:name=".WatcherRestartReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Live widget watcher (v1.1): foreground service that repaints
              the widget and its own notification on every signal change.
              Type specialUse: phoneCall is reserved for Telecom-framework
              call apps and no other predefined type fits user-requested
-             radio-state monitoring. Started only from the in-app toggle
-             (foreground services cannot reliably auto-start from the
-             background on modern Android, and this app does not try). -->
+             radio-state monitoring. Started from the in-app toggle;
+             since v1.4 the WatcherRestartReceiver also restarts it
+             after an app update or a reboot when the user left it
+             enabled (the two background FGS-start cases Android
+             exempts). -->
         <service
             android:name=".SignalWatchService"
             android:exported="false"

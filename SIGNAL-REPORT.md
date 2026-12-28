@@ -590,3 +590,486 @@ Wi-Fi logic untouched.
 - **Nothing is published yet** — the GitHub repo rename + v1.3 release
   happen after Chris installs v1.3 and confirms, like the earlier
   versions.
+
+---
+
+# Cassidy Signal Check v1.4 — watcher restart fix (Dec 27, 2026, late night)
+
+**Chris's device report (~23:44 ET):** after installing the v1.3 update
+over the top, the live widget watcher was dead — the widget stopped
+updating and the "Cassidy Signal Check — live" notification was gone.
+Flipping the watcher switch **off and back on** restarted it, and
+everything resumed.
+
+## Root cause (confirmed in source)
+
+An in-place app update (`MY_PACKAGE_REPLACED`) kills the app's process,
+foreground service included. The watcher's persisted `enabled`
+preference survives the update, but **nothing restarted the service**:
+v1.1 deliberately shipped with no boot/update receiver ("manual start
+from the app only"), and the manifest contained no
+`MY_PACKAGE_REPLACED` or `BOOT_COMPLETED` receiver at all. The toggle
+was the only start path, so an update (or a reboot) silently left the
+watcher off until Chris cycled it by hand — exactly what he reported.
+
+## Fix
+
+- **New `WatcherRestartReceiver`** handling both
+  `android.intent.action.MY_PACKAGE_REPLACED` and
+  `android.intent.action.BOOT_COMPLETED`. On either broadcast it:
+  1. pushes a widget refresh (`SignalWidgetProvider.requestUpdate`),
+     so the home-screen widget repaints with current state immediately
+     instead of waiting for the next telephony callback; and
+  2. **only if the watcher preference is enabled**, restarts
+     `SignalWatchService` via `startForegroundService`. Both broadcast
+     contexts are Android's exempt cases for background
+     foreground-service starts, so this is the sanctioned route. A
+     platform refusal is caught and swallowed (widget repaint already
+     happened; the in-app status line keeps its honest "on but not
+     running — flip the switch" wording for that case).
+  If the preference is off, the receiver restarts nothing — the user's
+  off stays off; only the widget repaint runs.
+- **New permission `RECEIVE_BOOT_COMPLETED`** (normal, install-time,
+  no runtime prompt) — required for the `BOOT_COMPLETED` half of the
+  receiver. That is the **only** permission change.
+- The stale manifest comment claiming the service is "started only
+  from the in-app toggle… this app does not try" was corrected.
+- Nothing else changed: cellular/Wi-Fi detection logic, UI, naming
+  ("Cassidy Signal Check"), widget, and watcher semantics are all
+  untouched.
+
+## Artifact
+
+- File: `cassidy-signal-check-v1.4.apk` (named to match the GitHub
+  release asset naming)
+- Size: **41,928 bytes**
+- SHA-256: **545433b8739158f1de748938328d8d6e4ce98fef7cdb534c41fa01ec3d1d621b**
+- Package: `com.dewitt.signalcheck` — unchanged · versionCode **5** /
+  versionName **1.4** · minSdk 31 · targetSdk 35
+- Label: **"Cassidy Signal Check"**
+- Same Cassidy Lock prototype keystore as v1.0–v1.3, so it installs as
+  an in-place **update over v1.3**.
+- Built with `manual-build/build-v1.4.sh` (same daemon-free pipeline);
+  `app/build.gradle` bumped to vc 5 / 1.4 to match.
+
+## Verification (against the shipped APK)
+
+- `zipalign -c -v 4`: **Verification successful**.
+- `apksigner verify --print-certs`: signer cert SHA-256
+  **37ea9f22e8c64afa282cb8eabb445f6d0181b74131181d014989e1f9fe0333ba** —
+  identical to v1.0–v1.3 / the Lock prototype cert. **v3 scheme: true**;
+  v2 false, expected and correct for minSdk 31 (see the v1.0 section).
+- `aapt dump badging`: package/version/label as above.
+- **Permission diff vs v1.3: exactly +1 — RECEIVE_BOOT_COMPLETED.**
+  Full set: READ_PHONE_STATE, ACCESS_FINE_LOCATION, FOREGROUND_SERVICE,
+  FOREGROUND_SERVICE_SPECIAL_USE, POST_NOTIFICATIONS,
+  ACCESS_WIFI_STATE, RECEIVE_BOOT_COMPLETED. Still **no INTERNET**.
+- Manifest xmltree evidence: a receiver `.WatcherRestartReceiver`
+  with `exported=false` and an intent-filter carrying **both**
+  `android.intent.action.BOOT_COMPLETED` and
+  `android.intent.action.MY_PACKAGE_REPLACED` is present in the merged
+  manifest. (Both are protected system broadcasts — only the system
+  can send them — so `exported=false` still receives them.)
+- Dex check: `WatcherRestartReceiver` class and the
+  `android.intent.action.MY_PACKAGE_REPLACED` string are present in
+  the shipped dex.
+
+## First-run steps for v1.4 (for Chris)
+
+1. Install `cassidy-signal-check-v1.4.apk` over v1.3 (My Files →
+   Downloads → tap it → Update). No new permission prompt
+   (RECEIVE_BOOT_COMPLETED is install-time).
+2. **The test that matters:** with the watcher ON, install this
+   update and then *don't touch the toggle* — within a few seconds
+   the "Cassidy Signal Check — live" notification should be back and
+   the widget live again, with no off/on flip needed. (That is the
+   exact sequence that failed on v1.3.)
+3. Optional reboot check: restart the phone with the watcher left on
+   — after boot, the watcher should resume on its own the same way.
+
+## Publish state
+
+- Publish staging under `~/workspace/projects/signal-check-publish/`
+  refreshed to the v1.4 tree the same way as before (env-var keystore
+  lookups, no plaintext passwords, secrets-scanned).
+- **Nothing is published yet** — the GitHub v1.4 release follows
+  Chris's on-device verification, like every earlier version.
+
+---
+
+# Cassidy Signal Check v1.5 — Data network tells the truth (Dec 28, 2026)
+
+**Chris's device report (~14:21 ET):** in Rhinebeck the app showed
+**"Data network: LTE"** on a connection that was plainly 5G NSA — his
+screenshot's own evidence lines read "LTE B2 anchor + NR n77 leg
+connected" and "override NR_ADVANCED". His order: change the Data
+network field to what it's actually using — 5G, NSA, SA.
+
+## Root cause (confirmed in source)
+
+The detail row printed `networkTypeName(tm.getDataNetworkType())`
+verbatim. Under NSA, `getDataNetworkType()` returns **LTE** because
+the LTE anchor is the registered data bearer — the NR leg rides
+secondary and doesn't change the reported data type. So the row named
+the anchor, not the connection. The verdict was already right (it
+combines the override + cell pattern); only this row used the raw
+value.
+
+## Fix
+
+- **New `SignalReader.dataNetworkLabel(dataType, netType, override,
+  facts)`** — derives the row's value from the same signals as the
+  verdict, under the same honesty rules:
+  - override `NR_NSA` → **"5G NSA"**
+  - display type NR: LTE anchor serving + NR leg → **"5G NSA"**;
+    NR serving with no LTE anchor → **"5G SA"**; pattern unavailable
+    → **"5G"**
+  - display type LTE with an NR leg connected → **"5G NSA"** (the
+    reported case); LTE with no NR leg → **"LTE"**, unchanged
+  - NR_ADVANCED override / NR data type on any other branch → the
+    cell pattern decides SA vs NSA, else **"5G"**
+  - everything else → the raw type's existing name (legacy labels
+    untouched)
+- The value is computed once in `SignalReader.fill()`, stored on the
+  Snapshot as `dataText`, and used for the "Data network" row. That
+  one computation feeds every surface — the app detail list renders
+  the row; the widget and the watcher notification carry the same
+  determination in the verdict (they never rendered this row). All
+  evidence lines, the Voice network row, and every other detail row
+  are byte-for-byte unchanged.
+- Version bump in **both** places the manual pipeline reads:
+  `app/build.gradle` (vc 6 / 1.5) and `AndroidManifest.xml`
+  (vc 6 / 1.5 — the manifest is what aapt2 link actually stamps; a
+  first pass that bumped only build.gradle/BuildConfig produced a
+  vc5/1.4 badging and was rebuilt).
+
+## Artifact
+
+- File: `cassidy-signal-check-v1.5.apk`
+- Size: **41,928 bytes**
+- SHA-256: **19cc45a126f172d514970503348a0cbde4255ee0782adbab46f82980ad71d5f2**
+- Package: `com.dewitt.signalcheck` — unchanged · versionCode **6** /
+  versionName **1.5** · minSdk 31 · targetSdk 35
+- Label: **"Cassidy Signal Check"**
+- Same Cassidy Lock prototype keystore as v1.0–v1.4, so it installs as
+  an in-place **update over v1.4**.
+- Built with `manual-build/build-v1.5.sh` (same daemon-free pipeline).
+- Copy for delivery: `~/workspace/your_files/cassidy-signal-check-v1.5.apk`
+  (SHA-256 identical).
+
+## Verification (against the shipped APK)
+
+- `zipalign -c 4`: **Verification successful**.
+- `apksigner verify --print-certs`: signer cert SHA-256
+  **37ea9f22e8c64afa282cb8eabb445f6d0181b74131181d014989e1f9fe0333ba** —
+  identical to v1.0–v1.4 / the Lock prototype cert.
+- `aapt dump badging`: package/version/label as above.
+- **Permission diff vs v1.4: IDENTICAL** — exactly READ_PHONE_STATE,
+  ACCESS_FINE_LOCATION, FOREGROUND_SERVICE,
+  FOREGROUND_SERVICE_SPECIAL_USE, POST_NOTIFICATIONS,
+  ACCESS_WIFI_STATE, RECEIVE_BOOT_COMPLETED. Still **no INTERNET**,
+  no new permissions.
+- Dex check: the "5G SA" and "5G NSA" literals and the
+  `dataNetworkLabel` method ship in classes.dex.
+
+## Unchanged from v1.4
+
+- Verdict logic and evidence lines, Wi-Fi section, widget lines and
+  behavior, watcher semantics (including the v1.4 restart receiver),
+  naming. This build changes only the Data network row's value and
+  the version.
+
+## First-run steps for v1.5 (for Chris)
+
+1. Install `cassidy-signal-check-v1.5.apk` over v1.4 (My Files →
+   Downloads → tap it → Update). No new permission prompt.
+2. Where you are now (Rhinebeck, LTE anchor + n77 leg): the detail
+   list should now read **Data network: 5G NSA** — the same screen
+   that said LTE today.
+3. At home in an SA spot: **Data network: 5G SA**. On plain LTE with
+   no NR leg it still honestly reads **LTE**.
+
+## Publish state
+
+- **Nothing is published** — the GitHub v1.5 release follows Chris's
+  on-device verification, like every earlier version.
+
+---
+
+# Cassidy Signal Check v1.6 — Data network leg test fixed (Dec 28, 2026)
+
+**Chris's device report (14:35 ET, after installing v1.5 over v1.4):**
+the Data network row **still read "LTE"** in the exact state v1.5 was
+built for — headline "5G", Display info "LTE · override NR_ADVANCED",
+Serving "LTE B2 anchor + NR n77 leg connected", NR band n77 live
+(SS-RSRP −87 dBm). The v1.5 label logic was in the shipped dex; its
+inputs were wrong.
+
+## Diagnosis (proven from the screenshot against the source)
+
+Suspect (b) — a second rendering path — is ruled out: `MainActivity`
+renders rows straight from `Snapshot.rows`, and the only "Data network"
+row in the codebase is the one in `SignalReader.fill()` using
+`Snapshot.dataText`. One path, and it did call `dataNetworkLabel()`.
+
+Suspect (a) is the cause, in two stacked parts:
+
+1. **`dataNetworkLabel()` keyed its NR-leg test on
+   `CellFacts.nrConnected`, which the Serving line does not use.**
+   `nrConnected` is set in `CellFacts.absorb()` only when an NR cell
+   is registered or reports connection status PRIMARY_SERVING /
+   SECONDARY_SERVING. The Serving line (`applyCellPatternEvidence`)
+   instead tests presence: `f.nr != null && f.lte != null`. On Chris's
+   Samsung the EN-DC NR leg is delivered present but unregistered,
+   with a connection status that is neither PRIMARY_SERVING nor
+   SECONDARY_SERVING — so `nrConnected` stayed false while the leg was
+   up and carrying traffic. Two independent tells in the screenshot
+   pin both facts at once: the NR rows render and the Serving line
+   prints "leg connected" (so `f.nr != null`), while the LTE band row
+   reads "LTE band", not "LTE anchor band" — that label is gated on
+   `lteServing && nrConnected`, so `nrConnected` was false.
+2. **The branch order made the fallback unreachable.** With
+   netType = LTE (display info) the label enters the `netType == LTE`
+   branch, whose only exits are `nrConnected → "5G NSA"` or the raw
+   name. With `nrConnected` false it returned `networkTypeName(LTE)` =
+   "LTE"; the NR_ADVANCED branch below — which also consulted the cell
+   pattern — is never reached from this state.
+
+So v1.5 fixed the value's source but kept a leg test stricter than the
+determination the rest of the screen already stood behind.
+
+## Fix
+
+- **New `CellFacts.nrLegPresent()`** — `nr != null`: an NR cell
+  present in the serving pattern, the same determination the Serving
+  line prints. Documented in code as deliberately distinct from
+  `nrConnected` (registration/status-based), with the Dec 28 Samsung
+  behaviour recorded as the reason.
+- **`dataNetworkLabel()` now uses `nrLegPresent()`** in all three
+  pattern branches (display type NR, display type LTE, and the
+  NR_ADVANCED / NR-data-type fallback). Nothing else in the function
+  changed; the SA test (`nrServing && !lteServing`) and the raw-name
+  fallback for non-NR states are untouched.
+- The verdict logic, evidence lines, Wi-Fi section, widget and
+  watcher behaviour are unchanged. (The verdict's own LTE/NR branches
+  still consult `nrConnected`; in Chris's state the verdict comes from
+  the NR_ADVANCED branch, which does not, and the headline "5G" is the
+  designed honest output there.)
+
+## Proof — label traces against the exact conditions
+
+`dataNetworkLabel(dataType, netType, override, facts)`, evaluated in
+source order (first matching branch returns):
+
+**Trace 1 — Chris's screenshot state (the bug):**
+dataType = LTE, netType = LTE (display info), override = NR_ADVANCED;
+facts: lteServing = true, nr = NR n77 cell present, nrConnected =
+false (device behaviour above), nrLegPresent() = true.
+→ override NR_NSA? no → netType NR? no → **netType LTE branch:
+nrLegPresent() true → "5G NSA"** ✔ (v1.5: nrConnected false → returned
+"LTE" ✗; the NR_ADVANCED branch was unreachable from here.)
+
+**Trace 2 — NR standalone:** dataType = NR, netType = NR, override =
+NONE; facts: nrServing = true, lteServing = false, nr present.
+→ override NR_NSA? no → **netType NR branch: lteServing &&
+nrLegPresent()? no → nrServing && !lteServing → "5G SA"** ✔
+
+**Trace 3 — LTE only:** dataType = LTE, netType = LTE, override =
+NONE; facts: nr = null (nrLegPresent() = false), lteServing = true.
+→ override NR_NSA? no → netType NR? no → **netType LTE branch:
+nrLegPresent() false → networkTypeName(LTE) = "LTE"** ✔
+
+## Artifact
+
+- File: `cassidy-signal-check-v1.6.apk`
+- Size: **41,928 bytes**
+- SHA-256: **b1132651fbc0f7e47b3efeb3a009b25a2c8f7d80d81819c0d29ddb89a22de83c**
+- Package: `com.dewitt.signalcheck` — unchanged · versionCode **7** /
+  versionName **1.6** · minSdk 31 · targetSdk 35
+- Label: **"Cassidy Signal Check"**
+- Same Cassidy Lock prototype keystore as v1.0–v1.5, so it installs as
+  an in-place **update over v1.5**.
+- Built with `manual-build/build-v1.6.sh` (same daemon-free pipeline;
+  version bumped in `app/build.gradle`, `AndroidManifest.xml` — the
+  manifest is what aapt2 link stamps — and the script's BuildConfig).
+- Copy for delivery: `~/workspace/your_files/cassidy-signal-check-v1.6.apk`
+  (SHA-256 identical).
+
+## Verification (against the shipped APK)
+
+- `zipalign -c 4`: **Verification successful**.
+- `apksigner verify --print-certs`: signer cert SHA-256
+  **37ea9f22e8c64afa282cb8eabb445f6d0181b74131181d014989e1f9fe0333ba** —
+  identical to v1.5 / the Lock prototype cert.
+- `aapt dump badging`: package `com.dewitt.signalcheck`,
+  versionCode **7**, versionName **1.6**, label "Cassidy Signal Check".
+- **Permission diff vs v1.5: IDENTICAL** — exactly READ_PHONE_STATE,
+  ACCESS_FINE_LOCATION, FOREGROUND_SERVICE,
+  FOREGROUND_SERVICE_SPECIAL_USE, POST_NOTIFICATIONS,
+  ACCESS_WIFI_STATE, RECEIVE_BOOT_COMPLETED. Still **no INTERNET**,
+  no new permissions.
+- Dex check: classes.dex string table contains "5G NSA", "5G SA",
+  `dataNetworkLabel` and the new `nrLegPresent`.
+
+## First-run steps for v1.6 (for Chris)
+
+1. Install `cassidy-signal-check-v1.6.apk` over v1.5 (My Files →
+   Downloads → tap it → Update). No new permission prompt.
+2. In Rhinebeck (LTE B2 anchor + NR n77 leg): the detail list should
+   now read **Data network: 5G NSA** — the screen that said LTE on
+   both v1.4 and v1.5.
+3. At home in an SA spot: **Data network: 5G SA**. On plain LTE with
+   no NR cell in the pattern it still honestly reads **LTE**.
+
+## Publish state
+
+- **Nothing is published** — the GitHub v1.6 release follows Chris's
+  on-device verification, like every earlier version.
+
+---
+
+# Cassidy Signal Check v1.7 — Headline and notification make the same call (Dec 28, 2026)
+
+**Chris's device report (after installing v1.6):** the Data network
+row now reads **"5G NSA"** — the v1.6 fix works — but the big headline
+at the very top of the app still reads plain **"5G"**, and so does the
+watcher's notification. His words: "I'm seeing 5G NSA but in the very
+top I just see 5G. The same goes for the notification on top. I would
+like to know if it's NSA or SA in a notification or the very top of
+the app."
+
+## Root cause (confirmed in source)
+
+The verdict and the row were never the same determination:
+
+1. **Chris's state reaches the verdict through the NR_ADVANCED
+   branch**, which hardcoded `s.verdict = "5G"` — the override alone
+   doesn't prove a flavour, so the headline stopped there and never
+   consulted the serving pattern the row uses.
+2. **The verdict's own NR and LTE branches still keyed their NSA
+   test on `nrConnected`** — the registration/status-based flag v1.6
+   retired from the row after proving it never fires on Chris's
+   Samsung in exactly this state. So even off the NR_ADVANCED branch,
+   the headline could say "5G" (NR branch) or "LTE" (LTE branch)
+   while the row said "5G NSA".
+3. The old determined-flavour strings also differed in form:
+   "5G NSA (LTE-anchored)" and "5G Standalone (SA)" vs the row's
+   "5G NSA" / "5G SA".
+
+Every surface renders the one verdict — `MainActivity` sets the big
+headline from `Snapshot.verdict`, `SignalWidgetProvider` paints it
+into the widget, and `SignalWatchService.notificationText()` leads
+the watcher notification with it — so aligning the verdict aligns
+all three at once. No other file produces a verdict string.
+
+## Fix (SignalReader.java only)
+
+- **New `nrHeadline(CellFacts)`** — the headline flavour for an
+  NR-involved state, applying exactly the pattern tests
+  `dataNetworkLabel()` applies, in the same order: LTE anchor serving
+  + NR leg present (`nrLegPresent()`) → **"5G NSA"**; NR serving with
+  no LTE anchor → **"5G SA"**; anything less determined → **"5G"**.
+- **NR_ADVANCED branch** now sets the verdict from `nrHeadline(facts)`
+  instead of the hardcoded "5G".
+- **NR branch**: NSA test switched from `nrConnected` to
+  `nrLegPresent()` (same tests/order as the helper, inline next to
+  its evidence lines); verdicts renamed to "5G NSA" / "5G SA".
+- **LTE branch**: leg test switched from `nrConnected` to
+  `nrLegPresent()`; verdict renamed to "5G NSA".
+- **NR_NSA override branch**: verdict renamed "5G NSA (LTE-anchored)"
+  → "5G NSA" (same string the row returns for that override).
+- **Untouched**: the Data network row logic (`dataNetworkLabel`,
+  v1.6), every evidence/explanation line's text, "LTE-Advanced",
+  "LTE", "Wi-Fi (cellular idle)", "No service", "Permission needed",
+  the Wi-Fi section, widget layout, and watcher semantics (the
+  notification leads with the verdict, so it inherits the alignment;
+  the verdict is also part of the watcher's change-detection key, so
+  an NSA↔SA flip now repaints — previously a flavour change under a
+  steady "5G" headline could leave the key unchanged if band/signal
+  lines happened to match).
+
+## Proof — verdict traces against the exact conditions
+
+Verdict chain in `fill()`, evaluated in source order. The watcher
+notification text is `verdict + " · " + band + " · " + signal (+
+Wi-Fi)`, and the widget paints the same verdict via `readWidget()`
+(displayInfo null → netType mirrors the data type, override NONE).
+
+**Trace 1 — Chris's screenshot state:** dataType = LTE, display
+netType = LTE, override = NR_ADVANCED; facts: lteServing = true,
+nr = NR n77 present (nrLegPresent() = true), nrServing = false,
+nrConnected = false.
+→ Wi-Fi branch? no → no-service? no → NR_NSA override? no →
+**NR_ADVANCED branch: nrHeadline → lteServing && nrLegPresent() →
+"5G NSA"** ✔ Headline "5G NSA"; notification "5G NSA · n77 · …" ✔
+(v1.6 headline/notification: "5G" ✗.) Widget path for the same radio
+state: netType = LTE, override NONE → LTE branch: nrLegPresent()
+true → "5G NSA" ✔ Row: "5G NSA" — all surfaces agree.
+
+**Trace 2 — NR standalone:** dataType = NR, netType = NR, override =
+NONE; facts: nrServing = true, lteServing = false, nr present.
+→ **NR branch: lteServing && nrLegPresent()? no → nrServing &&
+!lteServing → "5G SA"** ✔ (Under an NR_ADVANCED override instead:
+nrHeadline's second test → "5G SA" ✔.) Row: "5G SA" ✔
+
+**Trace 3 — LTE only:** dataType = LTE, netType = LTE, override =
+NONE; facts: nr = null (nrLegPresent() = false), lteServing = true.
+→ **LTE branch: nrLegPresent() false → "LTE"** ✔ Row: "LTE" ✔
+
+**Trace 4 — NR present, flavour undeterminable:** netType = NR,
+override = NONE; facts: nr present but nrServing = false and
+lteServing = false (cell seen, nothing registered — the throttled /
+pattern-less read).
+→ **NR branch: both flavour tests fail → "5G"** ✔ (NR_ADVANCED
+variant: nrHeadline → both tests fail → "5G" ✔.) The headline stays
+honestly undecided, as before.
+
+## Artifact
+
+- File: `cassidy-signal-check-v1.7.apk`
+- Size: **41,928 bytes**
+- SHA-256: **8ec67be72221311832682ea90e1fce871423650fd89c4a6254838b8fd418a698**
+- Package: `com.dewitt.signalcheck` — unchanged · versionCode **8** /
+  versionName **1.7** · minSdk 31 · targetSdk 35
+- Label: **"Cassidy Signal Check"**
+- Same Cassidy Lock prototype keystore as v1.0–v1.6, so it installs as
+  an in-place **update over v1.6**.
+- Built with `manual-build/build-v1.7.sh` (same daemon-free pipeline;
+  version bumped in `app/build.gradle`, `AndroidManifest.xml` — the
+  manifest is what aapt2 link stamps — and the script's BuildConfig).
+- Copy for delivery: `~/workspace/your_files/cassidy-signal-check-v1.7.apk`
+  (SHA-256 identical).
+
+## Verification (against the shipped APK)
+
+- `zipalign -c 4`: **Verification successful**.
+- `apksigner verify --print-certs`: signer cert SHA-256
+  **37ea9f22e8c64afa282cb8eabb445f6d0181b74131181d014989e1f9fe0333ba** —
+  identical to v1.6 / the Lock prototype cert.
+- `aapt dump badging`: package `com.dewitt.signalcheck`,
+  versionCode **8**, versionName **1.7**, label "Cassidy Signal Check".
+- **Permission diff vs v1.6: IDENTICAL** — exactly READ_PHONE_STATE,
+  ACCESS_FINE_LOCATION, FOREGROUND_SERVICE,
+  FOREGROUND_SERVICE_SPECIAL_USE, POST_NOTIFICATIONS,
+  ACCESS_WIFI_STATE, RECEIVE_BOOT_COMPLETED. Still **no INTERNET**,
+  no new permissions.
+- Dex check: classes.dex string table contains "5G NSA", "5G SA" and
+  the new `nrHeadline`; the retired verdict strings
+  "5G NSA (LTE-anchored)" and "5G Standalone (SA)" are **gone**.
+
+## First-run steps for v1.7 (for Chris)
+
+1. Install `cassidy-signal-check-v1.7.apk` over v1.6 (My Files →
+   Downloads → tap it → Update). No new permission prompt.
+2. In Rhinebeck (LTE B2 anchor + NR n77 leg): the big headline at the
+   top should now read **5G NSA**, and the watcher notification should
+   lead with **5G NSA** too — the same call the Data network row has
+   made since v1.6.
+3. At home in an SA spot: headline and notification read **5G SA**.
+   On plain LTE the headline still honestly reads **LTE**, and where
+   the phone won't prove the flavour it stays **5G**.
+
+## Publish state
+
+- **Nothing is published** — the GitHub v1.7 release follows Chris's
+  on-device verification, like every earlier version.

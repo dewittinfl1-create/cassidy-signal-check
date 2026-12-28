@@ -91,7 +91,16 @@ script.
 
 ## Version
 
-**v1.3** — package `com.dewitt.signalcheck`, versionCode 4, minSdk 31,
-targetSdk 35. (v1.3 is the rename to Cassidy Signal Check, branding the
-pair with Cassidy Lock — same app, same package, in-place update;
-v1.2 added the Wi-Fi details; v1.1 added the live widget watcher.)
+**v1.7** — package `com.dewitt.signalcheck`, versionCode 8, minSdk 31,
+targetSdk 35. (v1.7 completes the real-connection fix: the big headline
+verdict, the home-screen widget, the watcher notification and the Data
+network row now all show the connection you actually have — **5G SA** /
+**5G NSA** / **5G** / **LTE** — from one shared determination, instead of
+Android's raw data-network label, which reads "LTE" on an NSA
+connection even while data rides the 5G leg; v1.6 brought that same
+determination to the Data network row and v1.5 introduced it; v1.4
+fixes the watcher not restarting after an in-place app update or a
+reboot — a restart receiver now revives it when the user left it
+enabled; v1.3 is the rename to Cassidy Signal Check, branding the pair
+with Cassidy Lock — same app, same package, in-place update; v1.2
+added the Wi-Fi details; v1.1 added the live widget watcher.)
