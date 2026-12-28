@@ -1,6 +1,6 @@
-# Signal Check
+# Cassidy Signal Check
 
-**Know what your phone is actually connected to.** Signal Check reads your
+**Know what your phone is actually connected to.** Cassidy Signal Check reads your
 phone's live telephony state and gives you a straight verdict — **5G
 Standalone (SA)**, **5G NSA (LTE-anchored)**, **LTE**, and more — with the
 evidence shown right under the verdict, not hidden behind it.
@@ -17,8 +17,17 @@ Built by [DeWitt Digital & Creative Services](https://github.com/dewittinfl1-cre
   NR-ARFCN, PCI and TAC, SS-RSRP / SS-RSRQ / SS-SINR, the LTE anchor band
   (EARFCN mapped to band for common Verizon bands 2/4/5/13/66), and signal
   level.
+- **Wi-Fi details (v1.2)** — SSID (labelled "system-redacted" when Android
+  hides it), band (2.4 / 5 / 6 GHz) with the channel derived from the
+  frequency where the channel plan is unambiguous, RSSI and signal level,
+  Tx/Rx link speeds, and the Wi-Fi standard (Wi-Fi 6 / 7 …) when the phone
+  reports it. Off or disconnected, the section says so plainly.
 - **A home-screen widget** — the same verdict, band, carrier, and signal at a
-  glance, with a tap-to-refresh corner and a body tap that opens the app.
+  glance (plus a compact Wi-Fi line when connected), with a tap-to-refresh
+  corner and a body tap that opens the app.
+- **A live watcher (v1.1)** — an optional foreground service that repaints
+  the widget and its own notification the moment the cellular *or* Wi-Fi
+  state changes, instead of waiting for Android's 30-minute widget floor.
 
 ## Honest detection — no guessing
 
@@ -36,25 +45,29 @@ Check infers it in the open:
 
 ## Privacy
 
-- Permissions: **READ_PHONE_STATE** and **ACCESS_FINE_LOCATION** only
-  (Android gates cell details behind the location permission).
+- Permissions: **READ_PHONE_STATE** and **ACCESS_FINE_LOCATION** (Android
+  gates cell details — and the Wi-Fi SSID — behind the location permission),
+  the foreground-service permissions and **POST_NOTIFICATIONS** for the
+  optional live watcher, and **ACCESS_WIFI_STATE** (install-time, no prompt)
+  for the Wi-Fi radio reads.
 - **No INTERNET permission.** Nothing leaves the phone — no analytics, no
-  ads, no servers. The app is ~30 KB of framework-only code with zero
+  ads, no servers. The app is ~38 KB of framework-only code with zero
   third-party libraries.
 
 ## Install
 
-1. Download `signal-check-v1.apk` from the
+1. Download the latest `signal-check-v*.apk` from the
    [Releases](../../releases) page.
 2. Open it on your phone and allow the install (you may need to allow
    installs from your browser/files app for this one install).
-3. Open Signal Check and grant the two permissions it asks for — phone state
+3. Open Cassidy Signal Check and grant the two permissions it asks for — phone state
    and location. Without them Android won't hand it the tower details; the
    verdict still works, but the band/signal rows will be limited, and the app
    tells you so.
-4. **Widget:** long-press your home screen → **Widgets** → **Signal Check** →
+4. **Widget:** long-press your home screen → **Widgets** → **Cassidy Signal Check** →
    place it. It refreshes on Android's standard widget schedule, whenever the
-   app itself refreshes, and any time you tap its refresh corner.
+   app itself refreshes, and any time you tap its refresh corner — or turn on
+   the in-app **Live widget watcher** to have it follow every change.
 
 Requires Android 12 (API 31) or newer.
 
@@ -78,5 +91,7 @@ script.
 
 ## Version
 
-**v1.0** — package `com.dewitt.signalcheck`, versionCode 1, minSdk 31,
-targetSdk 35.
+**v1.3** — package `com.dewitt.signalcheck`, versionCode 4, minSdk 31,
+targetSdk 35. (v1.3 is the rename to Cassidy Signal Check, branding the
+pair with Cassidy Lock — same app, same package, in-place update;
+v1.2 added the Wi-Fi details; v1.1 added the live widget watcher.)

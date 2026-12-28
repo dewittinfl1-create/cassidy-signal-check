@@ -15,7 +15,7 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:singleLine="true"
-        android:text="Signal Check"
+        android:text="Cassidy Signal Check"
         android:textColor="@color/text_primary"
         android:textSize="18sp"
         android:textStyle="bold" />
@@ -39,6 +39,19 @@
         android:singleLine="true"
         android:textColor="@color/text_secondary"
         android:textSize="13sp" />
+
+    <!-- v1.2: Wi-Fi one-liner (SSID/band/signal), GONE when not connected
+         so the v1.1 three-line layout is unchanged in that case. -->
+    <TextView
+        android:id="@+id/widget_line4"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:singleLine="true"
+        android:textColor="@color/text_secondary"
+        android:textSize="13sp"
+        android:visibility="gone" />
 
     <TextView
         android:id="@+id/widget_refresh"

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification small icon: four ascending signal bars. Notification
+     icons are alpha-masked by the system, so only the shape matters. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M3,16h3v5H3zM8.5,12h3v9h-3zM14,8h3v13h-3zM19.5,4h3v17h-3z" />
+</vector>

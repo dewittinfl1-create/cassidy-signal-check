@@ -2,8 +2,10 @@ package com.dewitt.signalcheck;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -16,6 +18,7 @@ import android.telephony.TelephonyManager;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import java.text.SimpleDateFormat;
@@ -36,6 +39,7 @@ import java.util.concurrent.Executor;
 public class MainActivity extends Activity {
 
     private static final int REQ_PERMISSIONS = 42;
+    private static final int REQ_NOTIFICATIONS = 43;
     private static final long REFRESH_MS = 5000;
 
     private TextView verdictView;
@@ -44,6 +48,9 @@ public class MainActivity extends Activity {
     private Button grantButton;
     private LinearLayout detailsBox;
     private TextView updatedView;
+    private Switch watcherSwitch;
+    private TextView watcherStatus;
+    private boolean syncingSwitch;
 
     private TelephonyManager tm;
     private Executor mainExecutor;
@@ -53,6 +60,14 @@ public class MainActivity extends Activity {
     private TelephonyDisplayInfo lastDisplayInfo;
     private SignalStrength lastSignalStrength;
     private List<CellInfo> lastCells;
+
+    /** v1.2: repaint promptly when the Wi-Fi association changes. */
+    private final WifiState.Listener wifiListener = new WifiState.Listener() {
+        @Override
+        public void onWifiChanged() {
+            refresh();
+        }
+    };
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable periodic = new Runnable() {
@@ -101,14 +116,27 @@ public class MainActivity extends Activity {
 
         tm = (TelephonyManager) getSystemService(TELEPHONY_SERVICE);
         mainExecutor = getMainExecutor();
+        WifiState.ensureRegistered(this);
 
         grantButton.setOnClickListener(v -> requestPermissionsNow());
         findViewById(R.id.refresh_btn).setOnClickListener(v -> refresh());
 
+        watcherSwitch = findViewById(R.id.watcher_switch);
+        watcherStatus = findViewById(R.id.watcher_status);
+        watcherSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (syncingSwitch) return;
+            if (checked) {
+                startWatcher();
+            } else {
+                stopWatcher();
+            }
+        });
+        syncWatcherUi();
+
         if (!SignalReader.hasPhone(this) || !SignalReader.hasLocation(this)) {
             // One plain sentence of explanation, then the system prompt.
             noteView.setVisibility(View.VISIBLE);
-            noteView.setText("Signal Check reads your phone's own radio state: "
+            noteView.setText("Cassidy Signal Check reads your phone's own radio state: "
                     + "Phone permission for the network type, Location for the "
                     + "cell bands (Android hides them without it). Nothing "
                     + "leaves the phone — this app has no internet permission.");
@@ -132,14 +160,84 @@ public class MainActivity extends Activity {
             noteView.setVisibility(View.GONE);
             grantButton.setVisibility(View.GONE);
         }
+        // A Wi-Fi callback registered before the Location grant keeps
+        // receiving a redacted SSID; re-register so it arrives whole.
+        WifiState.reregister(this);
         startCallbackIfPossible();
         refresh();
+    }
+
+    // ------------------------------------------------------------------
+    // Live widget watcher (v1.1)
+    // ------------------------------------------------------------------
+
+    private void startWatcher() {
+        if (!SignalReader.hasPhone(this)) {
+            // The watcher reads the same radio state; without Phone
+            // permission it could only ever paint "Permission needed".
+            watcherStatus.setText("Grant Phone permission first — the watcher "
+                    + "reads the same radio state as this screen.");
+            syncWatcherUi();
+            return;
+        }
+        WatcherState.setEnabled(this, true);
+        // Android 13+: without POST_NOTIFICATIONS the watcher's
+        // notification still runs (visible in the system's foreground-
+        // service list) but stays out of the notification drawer, which
+        // would hide the live verdict it carries. Ask once, at the
+        // moment the user turns the watcher on.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                    new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                    REQ_NOTIFICATIONS);
+        }
+        Intent intent = new Intent(this, SignalWatchService.class)
+                .setAction(SignalWatchService.ACTION_START);
+        startForegroundService(intent);
+        syncWatcherUi();
+    }
+
+    private void stopWatcher() {
+        WatcherState.setEnabled(this, false);
+        stopService(new Intent(this, SignalWatchService.class));
+        syncWatcherUi();
+    }
+
+    /**
+     * The switch mirrors the user's persisted intent; the status line
+     * mirrors ground truth from the service itself. If the system killed
+     * the watcher, the switch stays on (that's what the user asked for)
+     * and the status says plainly that it isn't running and how to
+     * restart it — no pretending.
+     */
+    private void syncWatcherUi() {
+        if (watcherSwitch == null) return;
+        boolean enabled = WatcherState.isEnabled(this);
+        syncingSwitch = true;
+        watcherSwitch.setChecked(enabled);
+        syncingSwitch = false;
+        if (!enabled) {
+            watcherStatus.setText("Watcher off — the widget refreshes on its "
+                    + "30-minute schedule, when you tap its refresh corner, "
+                    + "or when this app refreshes.");
+        } else if (WatcherState.isRunning(this)) {
+            watcherStatus.setText("Watcher on — the widget and the Cassidy Signal Check "
+                    + "notification update the moment the signal changes.");
+        } else {
+            watcherStatus.setText("Watcher is on but not running right now — "
+                    + "Android may have stopped it. Flip the switch off and "
+                    + "back on to restart it.");
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         startCallbackIfPossible();
+        WifiState.addListener(wifiListener);
+        syncWatcherUi();
         refresh();
         handler.removeCallbacks(periodic);
         handler.postDelayed(periodic, REFRESH_MS);
@@ -148,6 +246,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        WifiState.removeListener(wifiListener);
         handler.removeCallbacks(periodic);
     }
 

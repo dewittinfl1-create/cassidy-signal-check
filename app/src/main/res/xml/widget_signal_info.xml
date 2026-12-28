@@ -3,9 +3,12 @@
      a widget (smaller values are clamped to 30 min by the system). The
      widget also refreshes on its corner tap and whenever the app itself
      refreshes while running. -->
+<!-- v1.2: minHeight 110dp -> 130dp to fit the fourth (Wi-Fi) line at the
+     default 3x2 size; the widget stays freely resizable and the Wi-Fi
+     line is GONE whenever Wi-Fi is not connected. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:minWidth="180dp"
-    android:minHeight="110dp"
+    android:minHeight="130dp"
     android:targetCellWidth="3"
     android:targetCellHeight="2"
     android:updatePeriodMillis="1800000"

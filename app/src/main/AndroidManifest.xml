@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.dewitt.signalcheck"
-    android:versionCode="1"
-    android:versionName="1.0">
+    android:versionCode="4"
+    android:versionName="1.3">
 
     <uses-sdk
         android:minSdkVersion="31"
@@ -14,6 +14,24 @@
     <!-- Android gates cell info (bands, PCI, RSRP) behind location
          permission: without it the OS returns an empty cell list. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- v1.1 live widget watcher: a foreground service is the only way
+         Android lets an app track the radio continuously. FOREGROUND_SERVICE
+         is the base FGS permission; FOREGROUND_SERVICE_SPECIAL_USE pairs
+         with the service's specialUse type below. POST_NOTIFICATIONS
+         (Android 13+) lets the watcher's persistent notification show in
+         the drawer — it carries the live verdict, so it earns its place. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- v1.2 Wi-Fi details: ACCESS_WIFI_STATE is a normal (install-time,
+         no runtime prompt) permission covering the WifiManager reads
+         (radio on/off, connection-info fallback). The SSID itself
+         arrives via the ConnectivityManager NetworkCallback transport
+         info, gated by the ACCESS_FINE_LOCATION permission above —
+         deliberately NOT NEARBY_WIFI_DEVICES, which is for discovering
+         nearby devices, not reading your own connection. This is the
+         ONLY permission v1.2 adds. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- NOTE: deliberately NO android.permission.INTERNET. Fully offline. -->
 
     <application
@@ -46,6 +64,23 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_signal_info" />
         </receiver>
+
+        <!-- Live widget watcher (v1.1): foreground service that repaints
+             the widget and its own notification on every signal change.
+             Type specialUse: phoneCall is reserved for Telecom-framework
+             call apps and no other predefined type fits user-requested
+             radio-state monitoring. Started only from the in-app toggle
+             (foreground services cannot reliably auto-start from the
+             background on modern Android, and this app does not try). -->
+        <service
+            android:name=".SignalWatchService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Live cellular signal monitoring at the user's request: repaints a home-screen widget and status notification with the current 5G SA/NSA/LTE verdict the moment the radio state changes." />
+        </service>
 
     </application>
 </manifest>

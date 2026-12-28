@@ -20,7 +20,7 @@
             android:layout_height="wrap_content"
             android:gravity="center"
             android:letterSpacing="0.25"
-            android:text="SIGNAL CHECK"
+            android:text="CASSIDY SIGNAL CHECK"
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 
@@ -69,6 +69,23 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
             android:orientation="vertical" />
+
+        <Switch
+            android:id="@+id/watcher_switch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="22dp"
+            android:text="Live widget watcher"
+            android:textColor="@color/text_primary"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/watcher_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
 
         <Button
             android:id="@+id/refresh_btn"

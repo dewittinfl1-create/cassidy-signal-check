@@ -59,14 +59,22 @@ public class SignalWidgetProvider extends AppWidgetProvider {
 
         SignalReader.Snapshot snap = SignalReader.readWidget(context);
         if (!snap.hasPhonePermission) {
-            views.setTextViewText(R.id.widget_verdict, "Signal Check");
+            views.setTextViewText(R.id.widget_verdict, "Cassidy Signal Check");
             views.setTextViewText(R.id.widget_line2, "Open the app to grant permission");
             views.setTextViewText(R.id.widget_line3, "");
+            views.setViewVisibility(R.id.widget_line4, android.view.View.GONE);
         } else {
             views.setTextViewText(R.id.widget_verdict, snap.verdict);
             String line2 = joinNonEmpty(" · ", snap.bandText, snap.carrierText);
             views.setTextViewText(R.id.widget_line2, line2);
             views.setTextViewText(R.id.widget_line3, snap.signalText);
+            // v1.2: compact Wi-Fi line when connected; hidden otherwise.
+            if (snap.wifiText != null && !snap.wifiText.isEmpty()) {
+                views.setTextViewText(R.id.widget_line4, snap.wifiText);
+                views.setViewVisibility(R.id.widget_line4, android.view.View.VISIBLE);
+            } else {
+                views.setViewVisibility(R.id.widget_line4, android.view.View.GONE);
+            }
         }
 
         // Body tap: open the app.

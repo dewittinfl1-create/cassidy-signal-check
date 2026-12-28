@@ -7,8 +7,6 @@ import android.location.LocationManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
-import android.net.wifi.WifiInfo;
-import android.net.wifi.WifiManager;
 import android.telephony.CellIdentityLte;
 import android.telephony.CellIdentityNr;
 import android.telephony.CellInfo;
@@ -66,6 +64,8 @@ public final class SignalReader {
         public String bandText = "";
         public String carrierText = "";
         public String signalText = "";
+        /** v1.2: compact Wi-Fi one-liner for the widget/notification. */
+        public String wifiText = "";
         public boolean hasPhonePermission;
         public boolean hasLocationPermission;
     }
@@ -150,9 +150,13 @@ public final class SignalReader {
     private static void fill(Context ctx, TelephonyManager tm, Snapshot s,
                              TelephonyDisplayInfo displayInfo,
                              SignalStrength signalStrength, List<CellInfo> cells) {
-        // ---- Wi-Fi state (no extra permission needed for state/band) --
+        // ---- Wi-Fi state ----------------------------------------------
+        // The verdict's wifiConnected keeps its v1.0 meaning: Wi-Fi is
+        // the active (default) network. The Wi-Fi detail section is
+        // served separately by WifiState (v1.2), which reads the actual
+        // association — SSID, band, channel, RSSI, link speed, Wi-Fi
+        // standard — whether or not Wi-Fi is the default route.
         boolean wifiConnected = false;
-        int wifiFreqMhz = -1;
         try {
             ConnectivityManager cm =
                     (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -162,28 +166,20 @@ public final class SignalReader {
                 wifiConnected = caps != null
                         && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
             }
-            if (wifiConnected) {
-                WifiManager wm =
-                        (WifiManager) ctx.getApplicationContext()
-                                .getSystemService(Context.WIFI_SERVICE);
-                if (wm != null) {
-                    WifiInfo wi = wm.getConnectionInfo();
-                    if (wi != null) wifiFreqMhz = wi.getFrequency();
-                }
-            }
         } catch (RuntimeException ignored) {
-            // Wi-Fi state is a detail row only; never let it break the read.
+            // Wi-Fi state is a detail section only; never break the read.
         }
+        WifiState.Facts wifi = WifiState.current(ctx);
 
         // ---- Permission-limited mode ----------------------------------
         if (!s.hasPhonePermission) {
             s.verdict = wifiConnected ? "Wi-Fi (cellular idle)" : "Permission needed";
-            s.note = "Signal Check needs Phone permission to read the network type "
+            s.note = "Cassidy Signal Check needs Phone permission to read the network type "
                     + "and Location permission for cell bands — Android hides cell "
                     + "details without it. Nothing is sent anywhere; this app has "
                     + "no internet permission.";
+            addWifiRows(s, wifi);
             if (wifiConnected) {
-                s.rows.add(new Row("Wi-Fi", wifiText(wifiFreqMhz)));
                 s.carrierText = "Wi-Fi";
                 s.signalText = "Cellular: permission needed";
             }
@@ -345,9 +341,7 @@ public final class SignalReader {
             s.signalText = "Signal: " + levelName(level) + " (" + level + "/4)";
         }
 
-        if (wifiConnected) {
-            s.rows.add(new Row("Wi-Fi", wifiText(wifiFreqMhz)));
-        }
+        addWifiRows(s, wifi);
 
         // ---- Limitation note ---------------------------------------------
         if (!s.hasLocationPermission) {
@@ -374,7 +368,8 @@ public final class SignalReader {
             s.bandText = band != null ? band
                     : "LTE · EARFCN " + ((CellIdentityLte) facts.lte.getCellIdentity()).getEarfcn();
         }
-        if (s.signalText.isEmpty() && wifiConnected) {
+        if (s.signalText.isEmpty() && wifiConnected && s.wifiText.isEmpty()) {
+            // Only when the v1.2 Wi-Fi one-liner has nothing to say.
             s.signalText = "Wi-Fi connected";
         }
     }
@@ -485,10 +480,57 @@ public final class SignalReader {
         }
     }
 
-    private static String wifiText(int freqMhz) {
-        if (freqMhz <= 0) return "Connected";
-        String band = freqMhz >= 4900 ? "5 GHz" : "2.4 GHz";
-        return "Connected · " + band + " (" + freqMhz + " MHz)";
+    /**
+     * v1.2 Wi-Fi detail rows, plus the widget/notification one-liner
+     * (Snapshot.wifiText). Only facts the phone actually reported get a
+     * row; a system-redacted SSID is labelled, never blank or guessed.
+     * When Wi-Fi is off or unassociated the section still says so
+     * plainly, in a single row.
+     */
+    private static void addWifiRows(Snapshot s, WifiState.Facts wf) {
+        if (wf == null) return;
+        s.wifiText = wf.summary;
+        if (!wf.connected) {
+            s.rows.add(new Row("Wi-Fi", wf.enabled ? "On · not connected" : "Off"));
+            return;
+        }
+        s.rows.add(new Row("Wi-Fi network",
+                wf.ssid != null ? wf.ssid : "SSID unavailable (system-redacted)"));
+        if (wf.band != null) {
+            StringBuilder b = new StringBuilder(wf.band);
+            if (wf.channel != null) b.append(" · channel ").append(wf.channel);
+            if (wf.frequencyMhz > 0) b.append(" · ").append(wf.frequencyMhz).append(" MHz");
+            s.rows.add(new Row("Wi-Fi band", b.toString()));
+        } else if (wf.frequencyMhz > 0) {
+            s.rows.add(new Row("Wi-Fi frequency", wf.frequencyMhz + " MHz"));
+        }
+        if (wf.rssi != Integer.MIN_VALUE || wf.level >= 0) {
+            StringBuilder v = new StringBuilder();
+            if (wf.rssi != Integer.MIN_VALUE) v.append(wf.rssi).append(" dBm");
+            if (wf.level >= 0) {
+                if (v.length() > 0) v.append(" · ");
+                v.append(levelName(wf.level))
+                        .append(" (").append(wf.level).append("/4)");
+            }
+            s.rows.add(new Row("Wi-Fi signal", v.toString()));
+        }
+        String link = wifiLinkText(wf);
+        if (link != null) s.rows.add(new Row("Wi-Fi link speed", link));
+        if (wf.standard != null) s.rows.add(new Row("Wi-Fi standard", wf.standard));
+    }
+
+    private static String wifiLinkText(WifiState.Facts wf) {
+        boolean tx = wf.txLinkMbps > 0;
+        boolean rx = wf.rxLinkMbps > 0;
+        if (tx && rx) {
+            return wf.txLinkMbps == wf.rxLinkMbps
+                    ? wf.txLinkMbps + " Mbps"
+                    : "Tx " + wf.txLinkMbps + " Mbps · Rx " + wf.rxLinkMbps + " Mbps";
+        }
+        if (tx) return "Tx " + wf.txLinkMbps + " Mbps";
+        if (rx) return "Rx " + wf.rxLinkMbps + " Mbps";
+        if (wf.linkMbps > 0) return wf.linkMbps + " Mbps";
+        return null;
     }
 
     private static String nrBands(CellIdentityNr id) {
