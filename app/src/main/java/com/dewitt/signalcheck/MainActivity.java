@@ -5,8 +5,10 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.os.Handler;
 import android.os.Looper;
 import android.telephony.CellInfo;
@@ -40,6 +42,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_PERMISSIONS = 42;
     private static final int REQ_NOTIFICATIONS = 43;
+    private static final int REQ_BACKGROUND_LOCATION = 44;
     private static final long REFRESH_MS = 5000;
 
     private TextView verdictView;
@@ -51,6 +54,8 @@ public class MainActivity extends Activity {
     private Switch watcherSwitch;
     private TextView watcherStatus;
     private boolean syncingSwitch;
+    private TextView bgLocStatus;
+    private Button bgLocButton;
 
     private TelephonyManager tm;
     private Executor mainExecutor;
@@ -107,6 +112,11 @@ public class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
         SystemBarInsets.applyToContentRoot(this);
 
+        // v2.0: self-identifying build — the version under the
+        // title comes straight from BuildConfig, so it can never
+        // drift from the build actually installed.
+        ((TextView) findViewById(R.id.version)).setText("v" + BuildConfig.VERSION_NAME);
+
         verdictView = findViewById(R.id.verdict);
         evidenceView = findViewById(R.id.evidence);
         noteView = findViewById(R.id.perm_note);
@@ -133,6 +143,11 @@ public class MainActivity extends Activity {
         });
         syncWatcherUi();
 
+        bgLocStatus = findViewById(R.id.bg_loc_status);
+        bgLocButton = findViewById(R.id.bg_loc_btn);
+        bgLocButton.setOnClickListener(v -> openBackgroundLocationGrant());
+        syncBgLocUi();
+
         if (!SignalReader.hasPhone(this) || !SignalReader.hasLocation(this)) {
             // One plain sentence of explanation, then the system prompt.
             noteView.setVisibility(View.VISIBLE);
@@ -155,6 +170,12 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions,
                                            int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_BACKGROUND_LOCATION) {
+            // v2.4: the Android 10 direct-request path landed (or
+            // not) — the row re-reads the grant either way.
+            syncBgLocUi();
+            return;
+        }
         if (requestCode != REQ_PERMISSIONS) return;
         if (SignalReader.hasPhone(this) && SignalReader.hasLocation(this)) {
             noteView.setVisibility(View.GONE);
@@ -164,7 +185,65 @@ public class MainActivity extends Activity {
         // receiving a redacted SSID; re-register so it arrives whole.
         WifiState.reregister(this);
         startCallbackIfPossible();
+        syncBgLocUi();
         refresh();
+    }
+
+    // ------------------------------------------------------------------
+    // Background location (v2.4)
+    // ------------------------------------------------------------------
+
+    /**
+     * v2.4: keep the background-location row honest. Granted: the row
+     * says On and the button is gone. Not granted: the row says what
+     * the grant is FOR (without it Android blanks the watcher's
+     * background cell scans — the v2.3 diagnosis — so the shade can
+     * only hold the last verdict read while the app was open) and
+     * the button offers the one route to it. The row is re-synced
+     * from onResume, so returning from Settings shows the result.
+     * Nothing anywhere else in the app mentions it — no nagging.
+     */
+    private void syncBgLocUi() {
+        if (bgLocStatus == null) return;
+        if (SignalReader.hasBackgroundLocation(this)) {
+            bgLocStatus.setText("Background location: On — the watcher gets "
+                    + "real cell scans in the background, so the notification "
+                    + "tracks the radio live, even while this app stays closed.");
+            bgLocButton.setVisibility(View.GONE);
+        } else {
+            bgLocStatus.setText("Background location: Off — needed for live "
+                    + "shade updates. Without it Android blanks the watcher's "
+                    + "cell scans in the background, so the notification can "
+                    + "only hold the last verdict read while this app was open.");
+            bgLocButton.setVisibility(View.VISIBLE);
+        }
+    }
+
+    /**
+     * v2.4: the grant route. Android 11+ gives apps no in-app way to
+     * grant ACCESS_BACKGROUND_LOCATION — requestPermissions() for it
+     * is silently ignored — so the button deep-links to this app's
+     * system Settings page, where the path is Permissions →
+     * Location → "Allow all the time". Android 10 (API 29) still
+     * allowed the runtime dialog; that branch is unreachable at
+     * minSdk 31 and is kept only so the flow stays correct if
+     * minSdk ever drops.
+     */
+    private void openBackgroundLocationGrant() {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+            requestPermissions(new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_BACKGROUND_LOCATION},
+                    REQ_BACKGROUND_LOCATION);
+            return;
+        }
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(Uri.fromParts("package", getPackageName(), null));
+            startActivity(intent);
+        } catch (RuntimeException ignored) {
+            // No settings surface answered; the row keeps the state.
+        }
     }
 
     // ------------------------------------------------------------------
@@ -238,6 +317,9 @@ public class MainActivity extends Activity {
         startCallbackIfPossible();
         WifiState.addListener(wifiListener);
         syncWatcherUi();
+        // v2.4: returning from the Settings grant route re-reads
+        // the background-location grant for the status row.
+        syncBgLocUi();
         refresh();
         handler.removeCallbacks(periodic);
         handler.postDelayed(periodic, REFRESH_MS);

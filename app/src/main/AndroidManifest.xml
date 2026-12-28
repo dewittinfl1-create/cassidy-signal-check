@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.dewitt.signalcheck"
-    android:versionCode="9"
-    android:versionName="1.8">
+    android:versionCode="15"
+    android:versionName="2.4">
 
     <uses-sdk
         android:minSdkVersion="31"
@@ -14,6 +14,20 @@
     <!-- Android gates cell info (bands, PCI, RSRP) behind location
          permission: without it the OS returns an empty cell list. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- v2.4 background location (Chris's explicit authorization,
+         Dec 28, 2026: "Build v2.4 with all-the-time location"): the
+         v2.3 diagnosis showed that with fine location held in
+         foreground-only form, the OS serves the watcher's background
+         requestCellInfoUpdate scans EMPTY lists — a redaction, not a
+         measurement — so the shade could never track a radio change
+         (e.g. an NSA<->SA flip) while the app stayed closed. This
+         permission is what stops the redaction: with it granted,
+         background scans arrive real and the watcher converges on
+         its own. It is a runtime permission the user grants from
+         system Settings (Android 11+ offers no in-app grant); the
+         main screen carries the status row and the deep link. This
+         is the ONLY permission v2.4 adds. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- v1.1 live widget watcher: a foreground service is the only way
          Android lets an app track the radio continuously. FOREGROUND_SERVICE
          is the base FGS permission; FOREGROUND_SERVICE_SPECIAL_USE pairs

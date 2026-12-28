@@ -1,5 +1,5 @@
 #!/bin/bash
-# Daemon-free build of Cassidy Signal Check v1.8 (single-process AGP-steps method,
+# Daemon-free build of Signal Check v1.0 (single-process AGP-steps method,
 # same family as the Cassidy Lock manual builds).
 #
 # Why not Gradle: in this environment, direct TCP between processes is
@@ -20,7 +20,7 @@ export PATH="$JDK:$PATH"
 SRC=$P/app/src/main
 W=$P/manual-build/work
 rm -rf "$W"; mkdir -p "$W/gen" "$W/classes" "$W/dex"
-OUT=$P/cassidy-signal-check-v1.8.apk
+OUT=$P/signal-check-v1.apk
 
 echo "== resources: compile + link"
 $BT/aapt2 compile --dir "$SRC/res" -o "$W/res.zip"
@@ -36,8 +36,8 @@ public final class BuildConfig {
   public static final boolean DEBUG = false;
   public static final String APPLICATION_ID = "com.dewitt.signalcheck";
   public static final String BUILD_TYPE = "release";
-  public static final int VERSION_CODE = 9;
-  public static final String VERSION_NAME = "1.8";
+  public static final int VERSION_CODE = 1;
+  public static final String VERSION_NAME = "1.0";
 }
 EOF
 
@@ -53,15 +53,13 @@ echo "== d8"
 $JDK/java -cp $BT/lib/d8.jar com.android.tools.r8.D8 --release --min-api 31 \
   --lib "$AJ" --output "$W/dex" "$W/appclasses.jar"
 
-echo "== package + sign (signing key is NOT in this repo — set KS_FILE,"
-echo "    KS_PASS, KEY_PASS and KS_KEY_ALIAS in the environment)"
+echo "== package + sign (prototype key, same as Cassidy Lock)"
 cp "$W/base.apk" "$W/out.apk"
 ( cd "$W/dex" && zip -q "$W/out.apk" classes*.dex )
 $BT/zipalign -f -p 4 "$W/out.apk" "$W/aligned.apk"
-$BT/apksigner sign --ks "${KS_FILE:?set KS_FILE to your keystore path}" \
-  --ks-pass pass:"${KS_PASS:?set KS_PASS to the keystore password}" \
-  --key-pass pass:"${KEY_PASS:?set KEY_PASS to the key password}" \
-  --ks-key-alias "${KS_KEY_ALIAS:-signalcheck}" \
+$BT/apksigner sign --ks $LP/cassidy-lock-prototype.jks \
+  --ks-pass pass:cassidy-prototype --key-pass pass:cassidy-prototype \
+  --ks-key-alias cassidylock \
   --v2-signing-enabled true --v3-signing-enabled true \
   --out "$OUT" "$W/aligned.apk"
 echo "== DONE -> $OUT"

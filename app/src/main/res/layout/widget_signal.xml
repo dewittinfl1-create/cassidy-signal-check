@@ -53,6 +53,20 @@
         android:textSize="13sp"
         android:visibility="gone" />
 
+    <!-- v2.0: "as of" line — when this widget last repainted from a
+         fresh read, so a stale widget is self-evident like the
+         notification's Updated stamp. Set by SignalWidgetProvider
+         on every repaint; hidden in the no-permission state. -->
+    <TextView
+        android:id="@+id/widget_line5"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:ellipsize="end"
+        android:singleLine="true"
+        android:textColor="@color/text_secondary"
+        android:textSize="11sp" />
+
     <TextView
         android:id="@+id/widget_refresh"
         android:layout_width="match_parent"

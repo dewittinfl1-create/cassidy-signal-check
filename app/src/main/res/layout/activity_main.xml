@@ -24,6 +24,18 @@
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
 
+        <!-- v2.0: self-identifying build — the version line is set
+             from BuildConfig.VERSION_NAME in MainActivity, so any
+             screenshot or report names the exact build it came from. -->
+        <TextView
+            android:id="@+id/version"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center"
+            android:textColor="@color/text_secondary"
+            android:textSize="11sp" />
+
         <TextView
             android:id="@+id/verdict"
             android:layout_width="match_parent"
@@ -86,6 +98,29 @@
             android:layout_marginTop="4dp"
             android:textColor="@color/text_secondary"
             android:textSize="13sp" />
+
+        <!-- v2.4: background-location status row + grant button.
+             Android blanks the watcher's background cell scans
+             unless Location is set to "Allow all the time" (the
+             v2.3 diagnosis); that grant lives in system Settings,
+             so the button deep-links there. MainActivity keeps the
+             row honest — On when granted, the Settings path when
+             not — and never nags beyond this row. -->
+        <TextView
+            android:id="@+id/bg_loc_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/bg_loc_btn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Grant background location"
+            android:visibility="gone" />
 
         <Button
             android:id="@+id/refresh_btn"

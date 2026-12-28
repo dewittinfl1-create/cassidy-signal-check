@@ -8,6 +8,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.widget.RemoteViews;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
 /**
  * Home-screen widget: the same headline facts as the app — verdict,
  * band, signal, carrier — read fresh from the telephony state at every
@@ -63,6 +67,7 @@ public class SignalWidgetProvider extends AppWidgetProvider {
             views.setTextViewText(R.id.widget_line2, "Open the app to grant permission");
             views.setTextViewText(R.id.widget_line3, "");
             views.setViewVisibility(R.id.widget_line4, android.view.View.GONE);
+            views.setViewVisibility(R.id.widget_line5, android.view.View.GONE);
         } else {
             views.setTextViewText(R.id.widget_verdict, snap.verdict);
             String line2 = joinNonEmpty(" · ", snap.bandText, snap.carrierText);
@@ -75,6 +80,14 @@ public class SignalWidgetProvider extends AppWidgetProvider {
             } else {
                 views.setViewVisibility(R.id.widget_line4, android.view.View.GONE);
             }
+            // v2.0: "as of" — this repaint just re-read the radio
+            // (buildViews is only called at repaint time), so the
+            // stamp is the moment of that fresh read. While the
+            // watcher runs it advances on the watcher's cadence;
+            // otherwise it honestly shows the last repaint.
+            views.setTextViewText(R.id.widget_line5, "as of "
+                    + new SimpleDateFormat("h:mm a", Locale.US).format(new Date()));
+            views.setViewVisibility(R.id.widget_line5, android.view.View.VISIBLE);
         }
 
         // Body tap: open the app.

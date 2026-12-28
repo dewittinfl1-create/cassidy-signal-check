@@ -112,6 +112,19 @@ public final class SignalReader {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
+    /**
+     * v2.4: "Allow all the time" location. While this is missing,
+     * the OS redacts the watcher's background cell scans to empty
+     * lists (the v2.3 diagnosis); with it granted, background scans
+     * arrive real and the watcher tracks the radio on its own.
+     * Check only — the grant itself is made by the user in system
+     * Settings (Android 11+ offers apps no in-app path to it).
+     */
+    public static boolean hasBackgroundLocation(Context c) {
+        return c.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
     // ------------------------------------------------------------------
     // Main entry points
     // ------------------------------------------------------------------

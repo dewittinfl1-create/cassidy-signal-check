@@ -12,19 +12,16 @@ android {
         applicationId "com.dewitt.signalcheck"
         minSdk 31
         targetSdk 35
-        versionCode 9
-        versionName "1.8"
+        versionCode 15
+        versionName "2.4"
     }
 
     signingConfigs {
-        // Signing key and passwords are NOT stored in this repository.
-        // Point KEYSTORE_FILE at your own keystore and supply the
-        // passwords through the environment when building a release.
         prototype {
-            storeFile file(System.getenv('KEYSTORE_FILE') ?: 'release.keystore')
-            storePassword System.getenv('KEYSTORE_STORE_PASSWORD')
-            keyAlias System.getenv('KEYSTORE_KEY_ALIAS') ?: 'signalcheck'
-            keyPassword System.getenv('KEYSTORE_KEY_PASSWORD')
+            storeFile file('../../cassidy-lock/cassidy-lock-prototype.jks')
+            storePassword 'cassidy-prototype'
+            keyAlias 'cassidylock'
+            keyPassword 'cassidy-prototype'
         }
     }
 
