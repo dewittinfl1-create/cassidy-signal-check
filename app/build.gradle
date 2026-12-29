@@ -17,11 +17,14 @@ android {
     }
 
     signingConfigs {
+        // Signing key and passwords are NOT stored in this repository.
+        // Point KEYSTORE_FILE at your own keystore and supply the
+        // passwords through the environment when building a release.
         prototype {
-            storeFile file('../../cassidy-lock/cassidy-lock-prototype.jks')
-            storePassword 'cassidy-prototype'
+            storeFile file(System.getenv('KEYSTORE_FILE') ?: '../release.keystore')
+            storePassword System.getenv('KEYSTORE_STORE_PASSWORD')
             keyAlias 'cassidylock'
-            keyPassword 'cassidy-prototype'
+            keyPassword System.getenv('KEYSTORE_KEY_PASSWORD')
         }
     }
 

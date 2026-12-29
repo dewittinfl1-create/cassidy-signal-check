@@ -58,7 +58,7 @@ cp "$W/base.apk" "$W/out.apk"
 ( cd "$W/dex" && zip -q "$W/out.apk" classes*.dex )
 $BT/zipalign -f -p 4 "$W/out.apk" "$W/aligned.apk"
 $BT/apksigner sign --ks $LP/cassidy-lock-prototype.jks \
-  --ks-pass pass:cassidy-prototype --key-pass pass:cassidy-prototype \
+  --ks-pass pass:${KS_PASS} --key-pass pass:${KEY_PASS:-$KS_PASS} \
   --ks-key-alias cassidylock \
   --v2-signing-enabled true --v3-signing-enabled true \
   --out "$OUT" "$W/aligned.apk"
