@@ -1,0 +1,15 @@
+Know what your phone is actually connected to. Cassidy Signal Check reads your phone's live telephony state and gives you a straight verdict — 5G Standalone (SA), 5G NSA (LTE-anchored), LTE, and more — with the evidence shown right under the verdict, not hidden behind it.
+
+What it shows:
+• The big verdict — 5G Standalone (SA) / 5G NSA (LTE-anchored) / 5G (mode undetermined) / LTE / LTE-A / Wi-Fi / No service, updated live.
+• The evidence — the exact signals the verdict was decided from, printed under it.
+• The details — carrier/operator, roaming state, NR band, NR-ARFCN, PCI and TAC, SS-RSRP / SS-RSRQ / SS-SINR, the LTE anchor band, and signal level.
+• Wi-Fi details — SSID, band (2.4 / 5 / 6 GHz) with channel, RSSI and signal level, link speeds, and the Wi-Fi standard when the phone reports it.
+• A home-screen widget — the same verdict, band, carrier, and signal at a glance.
+• A live watcher (optional) — a foreground service that repaints the widget and its notification the moment the cellular or Wi-Fi state changes.
+
+Honest detection — no guessing: Android gives apps no single "standalone" flag, so Signal Check infers SA/NSA in the open, combining the telephony display-info override with a serving-cell cross-check. When the signals can't separate SA from NSA, the verdict honestly stays "5G (mode undetermined)" and an evidence line says why.
+
+Privacy: no INTERNET permission — nothing leaves the phone. No analytics, no ads, no servers. Framework-only code with zero third-party libraries.
+
+Requires Android 12 (API 31) or newer. Built by DeWitt Digital & Creative Services.

@@ -1,0 +1,1 @@
+v2.4: the watcher can now hold background location (granted by you in system Settings) so its background cell scans return real measurements instead of redacted empty lists — the shade now converges on radio changes (e.g. an NSA<->SA flip) while the app stays closed. This is the only permission v2.4 adds. Still no INTERNET permission: fully offline, no tracking.
