@@ -122,6 +122,41 @@
             android:text="Grant background location"
             android:visibility="gone" />
 
+        <!-- v2.5: Phone info launcher (Chris's ask, Dec 30, 2026) —
+             the trick of the "2G 3G 4G LTE Switch" apps: open
+             Android's own hidden Phone info (RadioInfo) page, the
+             one with 'Set Preferred Network Type'. The caption says
+             what the button does; the status line under it stays
+             gone unless every launch route is locked on this
+             device, in which case it carries the honest failure
+             message and the manual dialer-code fallback. -->
+        <TextView
+            android:id="@+id/phone_info_caption"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Opens Android's built-in Phone info page — where 'Set Preferred Network Type' lives (the page the 2G/3G/4G switcher apps open)."
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/phone_info_btn"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Phone Info (system)" />
+
+        <TextView
+            android:id="@+id/phone_info_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@color/panel"
+            android:padding="12dp"
+            android:textColor="@color/warn"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
         <Button
             android:id="@+id/refresh_btn"
             android:layout_width="match_parent"
