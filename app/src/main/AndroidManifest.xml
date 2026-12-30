@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.dewitt.signalcheck"
-    android:versionCode="15"
-    android:versionName="2.4">
+    android:versionCode="16"
+    android:versionName="2.5">
 
     <uses-sdk
         android:minSdkVersion="31"
@@ -54,6 +54,11 @@
          normal install-time permission, no runtime prompt. This is
          the ONLY permission v1.4 adds. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- v2.5 adds NO permission: the Phone Info launcher only fires
+         explicit-component intents at the system's own Phone info /
+         Testing Settings activities, and setting the preferred
+         network type programmatically would need the privileged
+         MODIFY_PHONE_STATE, which a third-party app cannot hold. -->
     <!-- NOTE: deliberately NO android.permission.INTERNET. Fully offline. -->
 
     <application
