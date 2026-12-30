@@ -91,8 +91,12 @@ script.
 
 ## Version
 
-**v1.8** — package `com.dewitt.signalcheck`, versionCode 9, minSdk 31,
-targetSdk 35. (v1.8 fixes the watcher notification never coming back after
+**v2.5** — package `com.dewitt.signalcheck`, versionCode 16, minSdk 31,
+targetSdk 35. (v2.5 adds a **Phone Info** button that opens Android's hidden
+RadioInfo page — the `*#*#4636#*#*` screen — so you can see the phone's own
+radio details and preferred-network setting; normal apps cannot change the
+network type themselves, and the app says so plainly when a carrier build
+locks the page. v1.8 fixes the watcher notification never coming back after
 a notification Clear all: since Android 13 the foreground-service
 notification is user-dismissible, and repaints through
 NotificationManager.notify() stayed suppressed on the dismissed record —
