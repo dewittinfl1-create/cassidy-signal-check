@@ -2,6 +2,8 @@ package com.dewitt.signalcheck;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Typeface;
@@ -56,6 +58,8 @@ public class MainActivity extends Activity {
     private boolean syncingSwitch;
     private TextView bgLocStatus;
     private Button bgLocButton;
+    private Button phoneInfoButton;
+    private TextView phoneInfoStatus;
 
     private TelephonyManager tm;
     private Executor mainExecutor;
@@ -147,6 +151,10 @@ public class MainActivity extends Activity {
         bgLocButton = findViewById(R.id.bg_loc_btn);
         bgLocButton.setOnClickListener(v -> openBackgroundLocationGrant());
         syncBgLocUi();
+
+        phoneInfoButton = findViewById(R.id.phone_info_btn);
+        phoneInfoStatus = findViewById(R.id.phone_info_status);
+        phoneInfoButton.setOnClickListener(v -> openPhoneInfo());
 
         if (!SignalReader.hasPhone(this) || !SignalReader.hasLocation(this)) {
             // One plain sentence of explanation, then the system prompt.
@@ -244,6 +252,63 @@ public class MainActivity extends Activity {
         } catch (RuntimeException ignored) {
             // No settings surface answered; the row keeps the state.
         }
+    }
+
+    // ------------------------------------------------------------------
+    // Phone info launcher (v2.5)
+    // ------------------------------------------------------------------
+
+    /**
+     * v2.5 (Chris's ask, Dec 30, 2026): the one trick of the "2G 3G 4G
+     * LTE Switch" apps is opening Android's hidden system Phone info
+     * (RadioInfo) page — the one carrying "Set Preferred Network
+     * Type", Mobile Radio Power and the NR state details. Android
+     * gives third-party apps no API for that page and no way to set
+     * the preferred network type themselves (MODIFY_PHONE_STATE is
+     * privileged-only, so this app does not even try), so all an app
+     * can honestly do is ask the system to open its own page.
+     *
+     * The routes below are the standard explicit-component routes the
+     * switcher apps use, tried in order. Each is a plain
+     * startActivity; a route the OEM or carrier has removed or
+     * locked throws (ActivityNotFoundException / SecurityException)
+     * and the next is tried. com.android.phone exists on Samsung
+     * builds too (it is the telephony service app, distinct from
+     * Samsung's dialer UI), so the RadioInfo route is first. If
+     * every route fails, the status line under the button says so
+     * plainly and shows the manual dialer-code route — displayed as
+     * text for Chris to type, never dialed by the app.
+     */
+    private void openPhoneInfo() {
+        String[][] routes = {
+            // The Phone info (RadioInfo) activity in the phone app.
+            {"com.android.phone", "com.android.phone.settings.RadioInfo"},
+            // Settings' Testing activity, which hosts the same page.
+            {"com.android.settings", "com.android.settings.TestingSettings"},
+            // The activity-alias form of the same Settings page.
+            {"com.android.settings",
+                    "com.android.settings.Settings$TestingSettingsActivity"},
+        };
+        for (String[] route : routes) {
+            try {
+                Intent intent = new Intent(Intent.ACTION_MAIN)
+                        .setComponent(new ComponentName(route[0], route[1]));
+                startActivity(intent);
+                phoneInfoStatus.setVisibility(View.GONE);
+                return;
+            } catch (ActivityNotFoundException | SecurityException e) {
+                // Route absent or locked on this build — try the next.
+            } catch (RuntimeException e) {
+                // Any other launch refusal — the next route may differ.
+            }
+        }
+        phoneInfoStatus.setText("Android's Phone info page is locked on "
+                + "this phone from inside an app — Samsung/Verizon block "
+                + "these routes on many builds. Manual route: open the "
+                + "Phone dialer and type *#*#4636#*#* — that code is also "
+                + "disabled on many Samsung/Verizon phones, and if nothing "
+                + "opens, the page is fully carrier-locked on this device.");
+        phoneInfoStatus.setVisibility(View.VISIBLE);
     }
 
     // ------------------------------------------------------------------
